@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "FrameRef",
+  "version": "1.0",
+  "description": "Save YouTube frames with timestamp links as a visual reference library.",
+  "permissions": ["storage", "unlimitedStorage"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open FrameRef library"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["content.js"]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { font-family: Inter, Arial, sans-serif; font-size: 13px; padding: 16px; }
+    button { margin-top: 12px; padding: 8px 14px; cursor: pointer; }
+    #status { margin-top: 12px; color: #555; }
+  </style>
+</head>
+<body>
+  <div>Choose your frameref-export.json file:</div>
+  <input type="file" id="file" accept=".json" style="margin-top:10px;">
+  <br>
+  <button id="go" disabled>Import to canvas</button>
+  <div id="status"></div>
+
+  <script>
+    let frames = [];
+    const status = document.getElementById("status");
+    const go = document.getElementById("go");
+
+    document.getElementById("file").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          frames = JSON.parse(reader.result);
+          status.textContent = frames.length + " frames found.";
+          go.disabled = frames.length === 0;
+        } catch (err) {
+          status.textContent = "Could not read this file.";
+          go.disabled = true;
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    function toBytes(dataUrl) {
+      const binary = atob(dataUrl.split(",")[1]);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+
+    function waitForAck() {
+      return new Promise((resolve) => {
+        const handler = (event) => {
+          const m = event.data.pluginMessage;
+          if (m && m.type === "ack") {
+            window.removeEventListener("message", handler);
+            resolve();
+          }
+        };
+        window.addEventListener("message", handler);
+      });
+    }
+
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        status.textContent = "Importing " + (i + 1) + " of " + frames.length + "...";
+        parent.postMessage({
+          pluginMessage: {
+            type: "frame",
+            index: i,
+            title: f.title,
+            link: f.link,
+            note: f.note || "",
+            bytes: toBytes(f.image)
+          }
+        }, "*");
+        await waitForAck();
+      }
+      parent.postMessage({ pluginMessage: { type: "finish", count: frames.length } }, "*");
+    });
+  </script>
+</body>
+</html>

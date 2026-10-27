@@ -1,0 +1,315 @@
+let leadSeconds = 0;
+let allFrames = [];
+const selected = new Set();
+let delArmed = false;
+let delTimer = null;
+
+function formatTime(link) {
+  const total = parseInt(link.split("?t=")[1], 10) || 0;
+  const m = Math.floor(total / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return m + ":" + s;
+}
+
+function watchLink(link, lead) {
+  const match = link.match(/youtu\.be\/([^?]+)\?t=(\d+)/);
+  if (!match) return link;
+  const t = Math.max(0, parseInt(match[2], 10) - (lead || 0));
+  return "https://www.youtube.com/watch?v=" + match[1] + "&t=" + t + "s";
+}
+
+async function copyImage(dataUrl) {
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext("2d").drawImage(img, 0, 0);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+}
+
+function flash(button, text) {
+  const original = button.textContent;
+  button.textContent = text;
+  setTimeout(() => (button.textContent = original), 1500);
+}
+
+function loadAndRender() {
+  chrome.storage.local.get({ frames: [], leadSeconds: 0 }, (data) => {
+    leadSeconds = data.leadSeconds;
+    allFrames = data.frames;
+    const ids = new Set(allFrames.map((f) => f.savedAt));
+    Array.from(selected).forEach((id) => {
+      if (!ids.has(id)) selected.delete(id);
+    });
+    render(allFrames);
+  });
+}
+
+function updateToolbar() {
+  const total = allFrames.length;
+  const newCount = allFrames.filter((f) => !f.exported).length;
+  const n = selected.size;
+
+  document.getElementById("count").textContent =
+    total === 0
+      ? "No frames saved yet. Open a YouTube video and click Save Frame."
+      : total + " saved frames, " + newCount + " not exported yet";
+
+  const exportNew = document.getElementById("export-new");
+  exportNew.textContent = "Export new only (" + newCount + ")";
+  exportNew.disabled = newCount === 0;
+
+  const exportSel = document.getElementById("export-selected");
+  exportSel.textContent = "Export selected (" + n + ")";
+  exportSel.disabled = n === 0;
+
+  document.getElementById("export").disabled = total === 0;
+  document.getElementById("mark-exported").disabled = n === 0;
+  document.getElementById("mark-new").disabled = n === 0;
+
+  clearTimeout(delTimer);
+  delArmed = false;
+  const del = document.getElementById("delete-selected");
+  del.textContent = "Delete selected (" + n + ")";
+  del.disabled = n === 0;
+}
+
+function buildSettings() {
+  const grid = document.getElementById("grid");
+  if (document.getElementById("settings")) return;
+
+  const bar = document.createElement("div");
+  bar.id = "settings";
+  bar.className = "settings";
+
+  const label = document.createElement("label");
+  label.textContent = "Open videos: ";
+
+  const select = document.createElement("select");
+  [0, 3, 5, 10].forEach((v) => {
+    const option = document.createElement("option");
+    option.value = v;
+    option.textContent = v === 0 ? "at the exact moment" : v + " seconds early";
+    if (v === leadSeconds) option.selected = true;
+    select.appendChild(option);
+  });
+  select.addEventListener("change", () => {
+    const value = parseInt(select.value, 10);
+    chrome.storage.local.set({ leadSeconds: value }, loadAndRender);
+  });
+
+  label.appendChild(select);
+  bar.appendChild(label);
+  grid.before(bar);
+}
+
+function render(frames) {
+  const grid = document.getElementById("grid");
+  buildSettings();
+  grid.innerHTML = "";
+
+  const sorted = frames.slice().sort((a, b) => b.savedAt - a.savedAt);
+
+  sorted.forEach((f) => {
+    const card = document.createElement("div");
+    card.className = "card" + (selected.has(f.savedAt) ? " selected" : "");
+
+    const pick = document.createElement("input");
+    pick.type = "checkbox";
+    pick.className = "pick";
+    pick.checked = selected.has(f.savedAt);
+    pick.addEventListener("change", () => {
+      if (pick.checked) selected.add(f.savedAt);
+      else selected.delete(f.savedAt);
+      card.classList.toggle("selected", pick.checked);
+      updateToolbar();
+    });
+
+    const img = document.createElement("img");
+    img.src = f.image;
+    img.addEventListener("click", () => window.open(watchLink(f.link, leadSeconds), "_blank"));
+
+    const info = document.createElement("div");
+    info.className = "info";
+
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = f.title;
+
+    const time = document.createElement("div");
+    time.className = "time";
+    time.textContent = "Timestamp " + formatTime(f.link) + " (click image to open)";
+
+    const linkText = document.createElement("div");
+    linkText.className = "time";
+    linkText.textContent = watchLink(f.link, leadSeconds);
+
+    const note = document.createElement("input");
+    note.type = "text";
+    note.className = "note";
+    note.placeholder = "Add a note, e.g. map with animated people";
+    note.value = f.note || "";
+    note.addEventListener("change", () => {
+      f.note = note.value;
+      chrome.storage.local.get({ frames: [] }, (data) => {
+        const target = data.frames.find((x) => x.savedAt === f.savedAt);
+        if (target) {
+          target.note = note.value;
+          chrome.storage.local.set({ frames: data.frames });
+        }
+      });
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+
+    const copyImgBtn = document.createElement("button");
+    copyImgBtn.className = "copy";
+    copyImgBtn.textContent = "Copy image";
+    copyImgBtn.addEventListener("click", async () => {
+      try {
+        await copyImage(f.image);
+        flash(copyImgBtn, "Copied ✓");
+      } catch (err) {
+        flash(copyImgBtn, "Failed");
+        console.error(err);
+      }
+    });
+
+    const copyLinkBtn = document.createElement("button");
+    copyLinkBtn.className = "copy";
+    copyLinkBtn.textContent = "Copy link";
+    copyLinkBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(watchLink(f.link, leadSeconds));
+        flash(copyLinkBtn, "Copied ✓");
+      } catch (err) {
+        flash(copyLinkBtn, "Failed");
+        console.error(err);
+      }
+    });
+
+    const del = document.createElement("button");
+    del.className = "delete";
+    del.textContent = "Delete";
+    let armed = false;
+    let timer = null;
+    del.addEventListener("click", () => {
+      if (!armed) {
+        armed = true;
+        del.textContent = "Click again to delete";
+        timer = setTimeout(() => {
+          armed = false;
+          del.textContent = "Delete";
+        }, 3000);
+        return;
+      }
+      clearTimeout(timer);
+      chrome.storage.local.get({ frames: [] }, (data) => {
+        const remaining = data.frames.filter((x) => x.savedAt !== f.savedAt);
+        selected.delete(f.savedAt);
+        chrome.storage.local.set({ frames: remaining }, loadAndRender);
+      });
+    });
+
+    actions.appendChild(copyImgBtn);
+    actions.appendChild(copyLinkBtn);
+    actions.appendChild(del);
+
+    info.appendChild(title);
+    info.appendChild(time);
+    info.appendChild(linkText);
+    info.appendChild(note);
+    info.appendChild(actions);
+
+    card.appendChild(pick);
+    if (f.exported) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = "Exported";
+      card.appendChild(badge);
+    }
+    card.appendChild(img);
+    card.appendChild(info);
+    grid.appendChild(card);
+  });
+
+  updateToolbar();
+}
+
+function exportFrames(pick) {
+  chrome.storage.local.get({ frames: [] }, (data) => {
+    const list = data.frames.filter(pick);
+    if (list.length === 0) return;
+
+    const out = list.map((f, i) => ({
+      id: i + 1,
+      title: f.title,
+      link: watchLink(f.link, 0),
+      note: f.note || "",
+      savedAt: f.savedAt,
+      image: f.image
+    }));
+    const blob = new Blob([JSON.stringify(out)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "frameref-export-" + new Date().toISOString().slice(0, 10) + ".json";
+    a.click();
+    URL.revokeObjectURL(url);
+
+    const ids = new Set(list.map((f) => f.savedAt));
+    data.frames.forEach((f) => {
+      if (ids.has(f.savedAt)) f.exported = true;
+    });
+    chrome.storage.local.set({ frames: data.frames }, loadAndRender);
+  });
+}
+
+function setExportedFlag(value) {
+  chrome.storage.local.get({ frames: [] }, (data) => {
+    data.frames.forEach((f) => {
+      if (selected.has(f.savedAt)) f.exported = value;
+    });
+    chrome.storage.local.set({ frames: data.frames }, loadAndRender);
+  });
+}
+
+document.getElementById("select-all").addEventListener("click", () => {
+  allFrames.forEach((f) => selected.add(f.savedAt));
+  render(allFrames);
+});
+
+document.getElementById("select-none").addEventListener("click", () => {
+  selected.clear();
+  render(allFrames);
+});
+
+document.getElementById("export-new").addEventListener("click", () => exportFrames((f) => !f.exported));
+document.getElementById("export-selected").addEventListener("click", () => exportFrames((f) => selected.has(f.savedAt)));
+document.getElementById("export").addEventListener("click", () => exportFrames(() => true));
+document.getElementById("mark-exported").addEventListener("click", () => setExportedFlag(true));
+document.getElementById("mark-new").addEventListener("click", () => setExportedFlag(false));
+
+document.getElementById("delete-selected").addEventListener("click", () => {
+  const btn = document.getElementById("delete-selected");
+  if (selected.size === 0) return;
+  if (!delArmed) {
+    delArmed = true;
+    btn.textContent = "Click again to delete " + selected.size;
+    delTimer = setTimeout(updateToolbar, 3000);
+    return;
+  }
+  clearTimeout(delTimer);
+  delArmed = false;
+  chrome.storage.local.get({ frames: [] }, (data) => {
+    const remaining = data.frames.filter((f) => !selected.has(f.savedAt));
+    selected.clear();
+    chrome.storage.local.set({ frames: remaining }, loadAndRender);
+  });
+});
+
+loadAndRender();
