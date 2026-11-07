@@ -313,3 +313,44 @@ document.getElementById("delete-selected").addEventListener("click", () => {
 });
 
 loadAndRender();
+document.getElementById("import").addEventListener("click", () => {
+  document.getElementById("import-file").click();
+});
+
+document.getElementById("import-file").addEventListener("change", (e) => {
+  const input = e.target;
+  const file = input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const items = JSON.parse(reader.result);
+      chrome.storage.local.get({ frames: [] }, (data) => {
+        const have = new Set(data.frames.map((f) => f.savedAt));
+        let added = 0;
+        items.forEach((it) => {
+          if (!it.image || have.has(it.savedAt)) return;
+          const m = (it.link || "").match(/watch\?v=([^&]+)&t=(\d+)s/);
+          const link = m ? "https://youtu.be/" + m[1] + "?t=" + m[2] : it.link;
+          data.frames.push({
+            image: it.image,
+            title: it.title || "",
+            link: link,
+            savedAt: it.savedAt || Date.now() + added,
+            note: it.note || "",
+            exported: true
+          });
+          added++;
+        });
+        chrome.storage.local.set({ frames: data.frames }, () => {
+          alert(added + " frames imported");
+          loadAndRender();
+        });
+      });
+    } catch (err) {
+      alert("Could not read this file.");
+    }
+    input.value = "";
+  };
+  reader.readAsText(file);
+});
