@@ -33,12 +33,22 @@ if (figma.command === "links") {
 const WIDTH = 480;
 const GAP = 40;
 const COLUMNS = 5;
+const CHIP_GAP = 4;
+const CHIP_HEIGHT = 40;
 
 let originX = 0;
 let originY = 0;
 let col = 0;
 let rowY = 0;
 let rowHeight = 0;
+
+function hexToRgb(hex) {
+  return {
+    r: parseInt(hex.slice(1, 3), 16) / 255,
+    g: parseInt(hex.slice(3, 5), 16) / 255,
+    b: parseInt(hex.slice(5, 7), 16) / 255
+  };
+}
 
 figma.ui.onmessage = async (msg) => {
   if (msg.type === "frame") {
@@ -58,6 +68,7 @@ figma.ui.onmessage = async (msg) => {
       const imageHeight = Math.round((WIDTH * size.height) / size.width);
 
       const white = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
+      const grey = [{ type: "SOLID", color: { r: 0.6, g: 0.6, b: 0.6 } }];
       const children = [];
       let y = 0;
 
@@ -96,11 +107,56 @@ figma.ui.onmessage = async (msg) => {
       rect.fills = [{ type: "IMAGE", imageHash: image.hash, scaleMode: "FILL" }];
       children.push(rect);
 
+      let bottom = rect.y + imageHeight;
+
+      if (msg.palette && msg.palette.length) {
+        const n = msg.palette.length;
+        const chipW = (WIDTH - CHIP_GAP * (n - 1)) / n;
+        const chipY = bottom + 10;
+        const hexY = chipY + CHIP_HEIGHT + 6;
+        const pctY = hexY + 15;
+
+        msg.palette.forEach((hex, i) => {
+          const x = i * (chipW + CHIP_GAP);
+
+          const chip = figma.createRectangle();
+          chip.name = hex;
+          chip.resize(chipW, CHIP_HEIGHT);
+          chip.x = x;
+          chip.y = chipY;
+          chip.fills = [{ type: "SOLID", color: hexToRgb(hex) }];
+          children.push(chip);
+
+          const hexLabel = figma.createText();
+          hexLabel.fontName = { family: "Inter", style: "Regular" };
+          hexLabel.fontSize = 11;
+          hexLabel.fills = white;
+          hexLabel.characters = hex.toUpperCase();
+          hexLabel.x = x;
+          hexLabel.y = hexY;
+          children.push(hexLabel);
+
+          const share = msg.shares && msg.shares[i] !== undefined ? msg.shares[i] : null;
+          if (share !== null) {
+            const pctLabel = figma.createText();
+            pctLabel.fontName = { family: "Inter", style: "Regular" };
+            pctLabel.fontSize = 10;
+            pctLabel.fills = grey;
+            pctLabel.characters = Math.round(share * 100) + "%";
+            pctLabel.x = x;
+            pctLabel.y = pctY;
+            children.push(pctLabel);
+          }
+        });
+
+        bottom = pctY + 14;
+      }
+
       const item = figma.createFrame();
       item.name = msg.title;
       item.fills = [];
       item.clipsContent = false;
-      item.resize(WIDTH, rect.y + imageHeight);
+      item.resize(WIDTH, bottom);
       children.forEach((c) => item.appendChild(c));
       item.x = originX + col * (WIDTH + GAP);
       item.y = originY + rowY;

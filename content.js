@@ -29,26 +29,244 @@ function watchLink(videoId, seconds) {
   return "https://www.youtube.com/watch?v=" + videoId + "&t=" + seconds + "s";
 }
 
+const PALETTE_SIZE = 5;
+const MERGE_DISTANCE = 16;
+const SKIP_BARS = true;
+
+function rgbToLab(r, g, b) {
+  const lin = (v) => {
+    v /= 255;
+    return v > 0.04045 ? Math.pow((v + 0.055) / 1.055, 2.4) : v / 12.92;
+  };
+  const R = lin(r), G = lin(g), B = lin(b);
+  let x = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047;
+  let y = R * 0.2126 + G * 0.7152 + B * 0.0722;
+  let z = (B * 0.9505 + G * 0.1192 + R * 0.0193) / 1.08883;
+    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  x = f(x); y = f(y); z = f(z);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+
+function labToRgb(L, a, b) {
+  let y = (L + 16) / 116;
+  let x = a / 500 + y;
+  let z = y - b / 200;
+  const inv = (t) => {
+    const t3 = t * t * t;
+    return t3 > 0.008856 ? t3 : (t - 16 / 116) / 7.787;
+  };
+  x = inv(x) * 0.95047;
+  y = inv(y);
+  z = inv(z) * 1.08883;
+  const R = x * 3.2406 + y * -1.5372 + z * -0.4986;
+  const G = x * -0.9689 + y * 1.8758 + z * 0.0415;
+  const B = x * 0.0557 + y * -0.204 + z * 1.057;
+  const gam = (v) => {
+    v = v > 0.0031308 ? 1.055 * Math.pow(v, 1 / 2.4) - 0.055 : 12.92 * v;
+    return Math.max(0, Math.min(255, Math.round(v * 255)));
+  };
+  return [gam(R), gam(G), gam(B)];
+}
+
+function computePalette(source) {
+  const sw = source.naturalWidth || source.width;
+  const sh = source.naturalHeight || source.height;
+  const scale = 96 / Math.max(sw, sh);
+  const w = Math.max(1, Math.round(sw * scale));
+  const h = Math.max(1, Math.round(sh * scale));
+  const small = document.createElement("canvas");
+  small.width = w;
+  small.height = h;
+  const ctx = small.getContext("2d");
+  ctx.drawImage(source, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+
+  let rowStart = 0;
+  let rowEnd = h;
+  let colStart = 0;
+  let colEnd = w;
+  if (SKIP_BARS) {
+    const rowIsBar = (y) => {
+      let sum = 0;
+      let max = 0;
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const v = Math.max(d[i], d[i + 1], d[i + 2]);
+        sum += v;
+        if (v > max) max = v;
+      }
+      return sum / w < 20 && max < 45;
+    };
+    const colIsBar = (x) => {
+      let sum = 0;
+      let max = 0;
+      for (let y = 0; y < h; y++) {
+        const i = (y * w + x) * 4;
+        const v = Math.max(d[i], d[i + 1], d[i + 2]);
+        sum += v;
+        if (v > max) max = v;
+      }
+      return sum / h < 20 && max < 45;
+    };
+    const rowLimit = Math.floor(h * 0.2);
+    const colLimit = Math.floor(w * 0.3);
+    while (rowStart < rowLimit && rowIsBar(rowStart)) rowStart++;
+    while (h - rowEnd < rowLimit && rowIsBar(rowEnd - 1)) rowEnd--;
+    while (colStart < colLimit && colIsBar(colStart)) colStart++;
+    while (w - colEnd < colLimit && colIsBar(colEnd - 1)) colEnd--;
+  }
+
+   const lab = [];
+  for (let y = rowStart; y < rowEnd; y++) {
+    for (let x = colStart; x < colEnd; x++) {
+      const i = (y * w + x) * 4;
+      lab.push(rgbToLab(d[i], d[i + 1], d[i + 2]));
+    }
+  }
+  if (lab.length === 0) return { palette: ["#000000"], shares: [1] };
+
+  const dist = (a, b) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
+
+  const mean = [0, 0, 0];
+  lab.forEach((p) => {
+    mean[0] += p[0];
+    mean[1] += p[1];
+    mean[2] += p[2];
+  });
+  mean[0] /= lab.length;
+  mean[1] /= lab.length;
+  mean[2] /= lab.length;
+
+  let first = 0;
+  let firstD = Infinity;
+  for (let i = 0; i < lab.length; i++) {
+    const dd = dist(lab[i], mean);
+    if (dd < firstD) {
+      firstD = dd;
+      first = i;
+    }
+  }
+
+  const centers = [lab[first].slice()];
+  const nearest = lab.map((p) => dist(p, centers[0]));
+  const K = Math.min(8, lab.length);
+  while (centers.length < K) {
+    let best = 0;
+    let bestD = -1;
+    for (let i = 0; i < lab.length; i++) {
+      if (nearest[i] > bestD) {
+        bestD = nearest[i];
+        best = i;
+      }
+    }
+    if (bestD <= 0) break;
+    const c = lab[best].slice();
+    centers.push(c);
+    for (let i = 0; i < lab.length; i++) nearest[i] = Math.min(nearest[i], dist(lab[i], c));
+  }
+
+  const k = centers.length;
+  const labels = new Array(lab.length).fill(0);
+  for (let iter = 0; iter < 10; iter++) {
+    for (let i = 0; i < lab.length; i++) {
+      let bi = 0;
+      let bd = Infinity;
+      for (let j = 0; j < k; j++) {
+        const dd = dist(lab[i], centers[j]);
+        if (dd < bd) {
+          bd = dd;
+          bi = j;
+        }
+      }
+      labels[i] = bi;
+    }
+    const sums = centers.map(() => [0, 0, 0, 0]);
+    for (let i = 0; i < lab.length; i++) {
+      const s = sums[labels[i]];
+      s[0] += lab[i][0];
+      s[1] += lab[i][1];
+      s[2] += lab[i][2];
+      s[3]++;
+    }
+    for (let j = 0; j < k; j++) {
+      if (sums[j][3]) centers[j] = [sums[j][0] / sums[j][3], sums[j][1] / sums[j][3], sums[j][2] / sums[j][3]];
+    }
+  }
+
+  const counts = new Array(k).fill(0);
+  labels.forEach((l) => counts[l]++);
+
+  const order = counts
+    .map((c, i) => i)
+    .filter((i) => counts[i] > 0)
+    .sort((a, b) => counts[b] - counts[a]);
+
+  const kept = [];
+  order.forEach((i) => {
+    const near = kept.find((kp) => dist(kp.center, centers[i]) < MERGE_DISTANCE);
+    if (near) near.count += counts[i];
+    else kept.push({ center: centers[i], count: counts[i] });
+  });
+  kept.sort((a, b) => b.count - a.count);
+
+  const chosen = kept.slice(0, PALETTE_SIZE);
+  const total = chosen.reduce((s, c) => s + c.count, 0);
+  const hex = (v) => v.toString(16).padStart(2, "0");
+
+  return {
+    palette: chosen.map((c) => {
+      const rgb = labToRgb(c.center[0], c.center[1], c.center[2]);
+      return "#" + hex(rgb[0]) + hex(rgb[1]) + hex(rgb[2]);
+    }),
+    shares: chosen.map((c) => c.count / total)
+  };
+}
+
 function escapeXml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function copyFrameAndLink(canvas, text) {
+function copyFrameAndLink(canvas, text, pal) {
   return new Promise((resolve, reject) => {
     try {
       const w = canvas.width;
       const h = canvas.height;
       const fontSize = Math.round(w / 45);
+      const smallFont = Math.round(fontSize * 0.8);
       const textBand = Math.round(fontSize * 2.4);
       const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
 
+      const n = pal.palette.length;
+      const gap = Math.round(w * 0.008);
+      const chipW = Math.floor((w - gap * (n - 1)) / n);
+      const chipH = Math.round(h * 0.09);
+      const chipY = textBand + h + Math.round(h * 0.02);
+      const hexY = chipY + chipH + Math.round(fontSize * 1.3);
+      const pctY = hexY + Math.round(smallFont * 1.5);
+      const total = pctY + Math.round(fontSize * 0.5);
+
+      let chips = "";
+      let labels = "";
+      pal.palette.forEach((hex, i) => {
+        const x = i * (chipW + gap);
+        chips +=
+          '<rect x="' + x + '" y="' + chipY + '" width="' + chipW + '" height="' + chipH + '" fill="' + hex + '"/>';
+        labels +=
+          '<text x="' + x + '" y="' + hexY + '" font-family="Inter, Arial, sans-serif" ' +
+          'font-size="' + fontSize + '" fill="#ffffff">' + hex.toUpperCase() + "</text>";
+        labels +=
+          '<text x="' + x + '" y="' + pctY + '" font-family="Inter, Arial, sans-serif" ' +
+          'font-size="' + smallFont + '" fill="#9a9a9a">' + Math.round(pal.shares[i] * 100) + "%</text>";
+      });
+
       const svg =
         '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ' +
-        'width="' + w + '" height="' + (h + textBand) + '" viewBox="0 0 ' + w + " " + (h + textBand) + '">' +
+        'width="' + w + '" height="' + total + '" viewBox="0 0 ' + w + " " + total + '">' +
         '<text x="0" y="' + Math.round(fontSize * 1.3) + '" font-family="Inter, Arial, sans-serif" ' +
         'font-size="' + fontSize + '" fill="#ffffff">' + escapeXml(text) + "</text>" +
         '<image x="0" y="' + textBand + '" width="' + w + '" height="' + h + '" ' +
         'xlink:href="' + dataUrl + '"/>' +
+        chips + labels +
         "</svg>";
 
       navigator.clipboard.writeText(svg).then(resolve, reject);
@@ -79,7 +297,8 @@ function saveFrame() {
     const image = canvas.toDataURL("image/jpeg", 0.7);
     const seconds = Math.floor(video.currentTime);
 
-    const copied = copyFrameAndLink(canvas, watchLink(videoId, seconds)).then(() => true, () => false);
+    const pal = computePalette(canvas, 3);
+    const copied = copyFrameAndLink(canvas, watchLink(videoId, seconds), pal).then(() => true, () => false);
 
     chrome.storage.local.get({ frames: [] }, (data) => {
       const frames = data.frames;
@@ -90,7 +309,7 @@ function saveFrame() {
       });
 
       copied.then((didCopy) => {
-        const copyNote = didCopy ? " Image + link copied." : "";
+        const copyNote = didCopy ? " Frame, link and colors copied." : "";
 
         if (duplicate) {
           showToast("Already saved near this moment, not added again." + copyNote);
@@ -103,7 +322,9 @@ function saveFrame() {
           link: "https://youtu.be/" + videoId + "?t=" + seconds,
           savedAt: Date.now(),
           note: "",
-          exported: false
+          exported: false,
+          palette: pal.palette,
+          shares: pal.shares
         });
 
         chrome.storage.local.set({ frames: frames }, () => {
@@ -178,18 +399,20 @@ const GRID = [
   "M3 14h7v7H3z"
 ];
 
+function openLibrary() {
+  try {
+    chrome.runtime.sendMessage({ type: "open-library" });
+  } catch (err) {
+    showToast("Extension was reloaded. Refresh this page (F5) and try again.");
+  }
+}
+
 function addButton() {
   if (document.getElementById("frameref-btn")) return;
   const controls = document.querySelector(".ytp-right-controls");
   if (!controls) return;
 
-  const libraryBtn = makeButton("frameref-library-btn", "FrameRef Library", GRID, () => {
-    try {
-      chrome.runtime.sendMessage({ type: "open-library" });
-    } catch (err) {
-      showToast("Extension was reloaded. Refresh this page (F5) and try again.");
-    }
-  });
+  const libraryBtn = makeButton("frameref-library-btn", "FrameRef Library (Alt+O)", GRID, openLibrary);
   const saveBtn = makeButton("frameref-btn", "Save Frame (Alt+S)", CAMERA, saveFrame);
 
   controls.prepend(libraryBtn);
@@ -198,13 +421,15 @@ function addButton() {
 
 document.addEventListener("keydown", (e) => {
   if (!e.altKey) return;
-  if (e.code !== "KeyS" && e.code !== "KeyL") return;
+  if (e.code !== "KeyS" && e.code !== "KeyL" && e.code !== "KeyO") return;
   const el = document.activeElement;
   const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
   if (typing) return;
   e.preventDefault();
   if (e.code === "KeyS") saveFrame();
-  else copyLinkOnly();
+  else if (e.code === "KeyL") copyLinkOnly();
+  else openLibrary();
 });
 
 setInterval(addButton, 1000);
+setTimeout(() => showToast("FrameRef v5 loaded"), 1500);
