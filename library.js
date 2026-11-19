@@ -1,5 +1,21 @@
+const CATEGORIES = [
+  "Heading / Chapter cards",
+  "Two elements",
+  "Three elements",
+  "Multiple elements",
+  "Map animations",
+  "Graph animations",
+  "Text highlight animations",
+  "Text behind / beside narrator",
+  "Bar chart",
+  "Pie chart",
+  "Talking head",
+  "Other"
+];
+
 let leadSeconds = 0;
 let allFrames = [];
+let filterValue = "all";
 const selected = new Set();
 let delArmed = false;
 let delTimer = null;
@@ -36,6 +52,12 @@ function flash(button, text) {
   setTimeout(() => (button.textContent = original), 1500);
 }
 
+function filterFrames(frames) {
+  if (filterValue === "all") return frames;
+  if (filterValue === "none") return frames.filter((f) => !f.category);
+  return frames.filter((f) => f.category === filterValue);
+}
+
 function loadAndRender() {
   chrome.storage.local.get({ frames: [], leadSeconds: 0 }, (data) => {
     leadSeconds = data.leadSeconds;
@@ -48,15 +70,64 @@ function loadAndRender() {
   });
 }
 
+function initCategoryControls() {
+  const bulk = document.getElementById("bulk-category");
+  const filter = document.getElementById("filter");
+
+  const choose = document.createElement("option");
+  choose.value = "";
+  choose.textContent = "Choose category...";
+  bulk.appendChild(choose);
+
+  const clear = document.createElement("option");
+  clear.value = "__clear";
+  clear.textContent = "Uncategorized (clear)";
+  bulk.appendChild(clear);
+
+  const fAll = document.createElement("option");
+  fAll.value = "all";
+  fAll.textContent = "All frames";
+  filter.appendChild(fAll);
+
+  const fNone = document.createElement("option");
+  fNone.value = "none";
+  fNone.textContent = "Uncategorized";
+  filter.appendChild(fNone);
+
+  CATEGORIES.forEach((c) => {
+    const o1 = document.createElement("option");
+    o1.value = c;
+    o1.textContent = c;
+    bulk.appendChild(o1);
+
+    const o2 = document.createElement("option");
+    o2.value = c;
+    o2.textContent = c;
+    filter.appendChild(o2);
+  });
+
+  bulk.addEventListener("change", updateToolbar);
+  filter.addEventListener("change", () => {
+    filterValue = filter.value;
+    render(allFrames);
+  });
+}
+
 function updateToolbar() {
   const total = allFrames.length;
+  const shown = filterFrames(allFrames).length;
   const newCount = allFrames.filter((f) => !f.exported).length;
+  const uncategorized = allFrames.filter((f) => !f.category).length;
   const n = selected.size;
 
-  document.getElementById("count").textContent =
-    total === 0
-      ? "No frames saved yet. Open a YouTube video and click Save Frame."
-      : total + " saved frames, " + newCount + " not exported yet";
+  let text;
+  if (total === 0) {
+    text = "No frames saved yet. Open a YouTube video and click Save Frame.";
+  } else {
+    text = total + " saved frames, " + newCount + " not exported yet, " + uncategorized + " uncategorized";
+    if (filterValue !== "all") text += " (showing " + shown + ")";
+  }
+  document.getElementById("count").textContent = text;
 
   const exportNew = document.getElementById("export-new");
   exportNew.textContent = "Export new only (" + newCount + ")";
@@ -69,6 +140,9 @@ function updateToolbar() {
   document.getElementById("export").disabled = total === 0;
   document.getElementById("mark-exported").disabled = n === 0;
   document.getElementById("mark-new").disabled = n === 0;
+
+  document.getElementById("apply-category").disabled =
+    n === 0 || !document.getElementById("bulk-category").value;
 
   clearTimeout(delTimer);
   delArmed = false;
@@ -111,7 +185,7 @@ function render(frames) {
   buildSettings();
   grid.innerHTML = "";
 
-  const sorted = frames.slice().sort((a, b) => b.savedAt - a.savedAt);
+  const sorted = filterFrames(frames).slice().sort((a, b) => b.savedAt - a.savedAt);
 
   sorted.forEach((f) => {
     const card = document.createElement("div");
@@ -146,6 +220,29 @@ function render(frames) {
     const linkText = document.createElement("div");
     linkText.className = "time";
     linkText.textContent = watchLink(f.link, leadSeconds);
+
+    const cat = document.createElement("select");
+    cat.className = "category";
+    const noneOption = document.createElement("option");
+    noneOption.value = "";
+    noneOption.textContent = "Uncategorized";
+    cat.appendChild(noneOption);
+    CATEGORIES.forEach((c) => {
+      const option = document.createElement("option");
+      option.value = c;
+      option.textContent = c;
+      cat.appendChild(option);
+    });
+    cat.value = f.category || "";
+    cat.addEventListener("change", () => {
+      chrome.storage.local.get({ frames: [] }, (data) => {
+        const target = data.frames.find((x) => x.savedAt === f.savedAt);
+        if (target) {
+          target.category = cat.value;
+          chrome.storage.local.set({ frames: data.frames }, loadAndRender);
+        }
+      });
+    });
 
     const note = document.createElement("input");
     note.type = "text";
@@ -222,6 +319,7 @@ function render(frames) {
     info.appendChild(title);
     info.appendChild(time);
     info.appendChild(linkText);
+    info.appendChild(cat);
     info.appendChild(note);
     info.appendChild(actions);
 
@@ -250,6 +348,7 @@ function exportFrames(pick) {
       title: f.title,
       link: watchLink(f.link, 0),
       note: f.note || "",
+      category: f.category || "",
       savedAt: f.savedAt,
       image: f.image
     }));
@@ -279,7 +378,7 @@ function setExportedFlag(value) {
 }
 
 document.getElementById("select-all").addEventListener("click", () => {
-  allFrames.forEach((f) => selected.add(f.savedAt));
+  filterFrames(allFrames).forEach((f) => selected.add(f.savedAt));
   render(allFrames);
 });
 
@@ -293,6 +392,18 @@ document.getElementById("export-selected").addEventListener("click", () => expor
 document.getElementById("export").addEventListener("click", () => exportFrames(() => true));
 document.getElementById("mark-exported").addEventListener("click", () => setExportedFlag(true));
 document.getElementById("mark-new").addEventListener("click", () => setExportedFlag(false));
+
+document.getElementById("apply-category").addEventListener("click", () => {
+  const value = document.getElementById("bulk-category").value;
+  if (!value || selected.size === 0) return;
+  const category = value === "__clear" ? "" : value;
+  chrome.storage.local.get({ frames: [] }, (data) => {
+    data.frames.forEach((f) => {
+      if (selected.has(f.savedAt)) f.category = category;
+    });
+    chrome.storage.local.set({ frames: data.frames }, loadAndRender);
+  });
+});
 
 document.getElementById("delete-selected").addEventListener("click", () => {
   const btn = document.getElementById("delete-selected");
@@ -312,7 +423,6 @@ document.getElementById("delete-selected").addEventListener("click", () => {
   });
 });
 
-loadAndRender();
 document.getElementById("import").addEventListener("click", () => {
   document.getElementById("import-file").click();
 });
@@ -338,6 +448,7 @@ document.getElementById("import-file").addEventListener("change", (e) => {
             link: link,
             savedAt: it.savedAt || Date.now() + added,
             note: it.note || "",
+            category: it.category || "",
             exported: true
           });
           added++;
@@ -354,3 +465,10 @@ document.getElementById("import-file").addEventListener("change", (e) => {
   };
   reader.readAsText(file);
 });
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.frames) loadAndRender();
+});
+
+initCategoryControls();
+loadAndRender();
