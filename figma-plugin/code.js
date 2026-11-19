@@ -24,23 +24,17 @@ async function makeLinksClickable() {
   figma.closePlugin(count + " links made clickable");
 }
 
-if (figma.command === "links") {
-  makeLinksClickable();
-} else {
-  figma.showUI(__html__, { width: 320, height: 220 });
-}
-
 const WIDTH = 480;
 const GAP = 40;
-const COLUMNS = 5;
+const COLUMNS = 20;
 const CHIP_GAP = 4;
 const CHIP_HEIGHT = 40;
+const PAD = 60;
+const SECTION_GAP = 160;
 
-let originX = 0;
-let originY = 0;
-let col = 0;
-let rowY = 0;
-let rowHeight = 0;
+let current = null;
+let touched = [];
+let newSections = 0;
 
 function hexToRgb(hex) {
   return {
@@ -50,17 +44,150 @@ function hexToRgb(hex) {
   };
 }
 
-figma.ui.onmessage = async (msg) => {
+function baseName(name) {
+  return name.replace(/\s*\(\d+\)\s*$/, "").trim().toLowerCase();
+}
+
+function pageSections() {
+  return figma.currentPage.children.filter((n) => n.type === "SECTION");
+}
+
+function findSection(category) {
+  const key = category.toLowerCase();
+  const matches = pageSections().filter((n) => baseName(n.name) === key);
+  matches.sort((a, b) => a.y - b.y);
+  return matches[0] || null;
+}
+
+function childBounds(node) {
+  let right = 0;
+  let bottom = 0;
+  node.children.forEach((n) => {
+    right = Math.max(right, n.x + n.width);
+    bottom = Math.max(bottom, n.y + n.height);
+  });
+  return { right: right, bottom: bottom };
+}
+
+function finalizeSection() {
+  if (!current) return;
+  const c = current;
+  const b = childBounds(c.node);
+  const width = Math.max(b.right + PAD, 300);
+  const height = Math.max(b.bottom + PAD, 200);
+  c.node.resizeWithoutConstraints(width, height);
+
+  if (!c.isNew) {
+    const delta = height - c.oldHeight;
+    if (delta > 0) {
+      const oldBottom = c.node.y + c.oldHeight;
+      pageSections().forEach((n) => {
+        if (
+          n !== c.node &&
+          n.y >= oldBottom - 1 &&
+          n.x < c.node.x + width &&
+          n.x + n.width > c.node.x
+        ) {
+          n.y += delta;
+        }
+      });
+    }
+  }
+  current = null;
+}
+
+function startSection(category) {
+  finalizeSection();
+
+  let node = findSection(category);
+  let isNew = false;
+  let state;
+
+  if (node) {
+    node.name = category;
+    const frames = node.children.filter((c) => c.type === "FRAME");
+    if (frames.length === 0) {
+      state = { col: 0, rowY: PAD, rowHeight: 0, bottom: PAD };
+    } else {
+      let lastY = -Infinity;
+      let bottom = PAD;
+      frames.forEach((f) => {
+        if (f.y > lastY) lastY = f.y;
+        bottom = Math.max(bottom, f.y + f.height);
+      });
+      const lastRow = frames.filter((f) => Math.abs(f.y - lastY) < 20);
+      const rowHeight = Math.max(...lastRow.map((f) => f.height));
+      if (lastRow.length >= COLUMNS) {
+        state = { col: 0, rowY: lastY + rowHeight + GAP * 2, rowHeight: 0, bottom: bottom };
+      } else {
+        state = { col: lastRow.length, rowY: lastY, rowHeight: rowHeight, bottom: bottom };
+      }
+    }
+  } else {
+    isNew = true;
+    newSections++;
+    const sections = pageSections();
+    let left = null;
+    let bottom = null;
+    sections.forEach((s) => {
+      if (left === null || s.x < left) left = s.x;
+      if (bottom === null || s.y + s.height > bottom) bottom = s.y + s.height;
+    });
+    node = figma.createSection();
+    node.name = category;
+    node.x = left !== null ? left : Math.round(figma.viewport.center.x);
+    node.y = bottom !== null ? bottom + SECTION_GAP : Math.round(figma.viewport.center.y);
+    node.resizeWithoutConstraints(PAD * 2 + WIDTH, 200);
+    state = { col: 0, rowY: PAD, rowHeight: 0, bottom: PAD };
+  }
+
+  current = {
+    node: node,
+    isNew: isNew,
+    name: category,
+    oldHeight: node.height,
+    col: state.col,
+    rowY: state.rowY,
+    rowHeight: state.rowHeight,
+    bottom: state.bottom
+  };
+  touched.push(node);
+}
+
+function fitAllSections() {
+  const sections = pageSections().sort((a, b) => a.y - b.y);
+  if (sections.length === 0) {
+    figma.closePlugin("No sections found on this page");
+    return;
+  }
+  sections.forEach((s) => {
+    if (s.children.length === 0) return;
+    const b = childBounds(s);
+    s.resizeWithoutConstraints(Math.max(b.right + PAD, 300), Math.max(b.bottom + PAD, 200));
+  });
+  let y = sections[0].y;
+  sections.forEach((s) => {
+    s.y = y;
+    y = s.y + s.height + SECTION_GAP;
+  });
+  figma.viewport.scrollAndZoomIntoView(sections);
+  figma.closePlugin("Resized " + sections.length + " sections to fit their frames");
+}
+
+async function handleMessage(msg) {
   if (msg.type === "frame") {
     try {
       await figma.loadFontAsync({ family: "Inter", style: "Regular" });
 
       if (msg.index === 0) {
-        originX = Math.round(figma.viewport.center.x);
-        originY = Math.round(figma.viewport.center.y);
-        col = 0;
-        rowY = 0;
-        rowHeight = 0;
+        current = null;
+        touched = [];
+        newSections = 0;
+      }
+
+      const categoryName = msg.category || "Uncategorized";
+      if (!current || current.name !== categoryName) {
+        startSection(categoryName);
       }
 
       const image = figma.createImage(msg.bytes);
@@ -158,22 +285,37 @@ figma.ui.onmessage = async (msg) => {
       item.clipsContent = false;
       item.resize(WIDTH, bottom);
       children.forEach((c) => item.appendChild(c));
-      item.x = originX + col * (WIDTH + GAP);
-      item.y = originY + rowY;
-      figma.currentPage.appendChild(item);
 
-      rowHeight = Math.max(rowHeight, item.height);
-      col++;
-      if (col === COLUMNS) {
-        col = 0;
-        rowY += rowHeight + GAP * 2;
-        rowHeight = 0;
+      current.node.appendChild(item);
+      item.x = PAD + current.col * (WIDTH + GAP);
+      item.y = current.rowY;
+
+      current.rowHeight = Math.max(current.rowHeight, item.height);
+      current.bottom = Math.max(current.bottom, current.rowY + current.rowHeight);
+      current.col++;
+      if (current.col === COLUMNS) {
+        current.col = 0;
+        current.rowY += current.rowHeight + GAP * 2;
+        current.rowHeight = 0;
       }
     } catch (err) {
       figma.notify("Error: " + err.message, { error: true });
     }
     figma.ui.postMessage({ type: "ack" });
   } else if (msg.type === "finish") {
-    figma.closePlugin("Imported " + msg.count + " frames");
+    finalizeSection();
+    if (touched.length) figma.viewport.scrollAndZoomIntoView(touched);
+    figma.closePlugin(
+      "Imported " + msg.count + " frames into " + touched.length + " sections (" + newSections + " new)"
+    );
   }
-};
+}
+
+if (figma.command === "links") {
+  makeLinksClickable();
+} else if (figma.command === "fit") {
+  fitAllSections();
+} else {
+  figma.showUI(__html__, { width: 320, height: 220 });
+  figma.ui.onmessage = handleMessage;
+}

@@ -20,6 +20,41 @@
     const MERGE_DISTANCE = 16;
     const SKIP_BARS = true;
     const USE_STORED_PALETTE = false;
+        const CATEGORY_ORDER = [
+      "Heading / Chapter cards",
+      "Two elements",
+      "Three elements",
+      "Multiple elements",
+      "Map animations",
+      "Graph animations",
+      "Text highlight animations",
+      "Text behind / beside narrator",
+      "Bar chart",
+      "Pie chart",
+      "Talking head",
+      "Other"
+    ];
+    let categoryCounts = {};
+
+    function catName(f) {
+      return f.category && CATEGORY_ORDER.indexOf(f.category) !== -1 ? f.category : "Uncategorized";
+    }
+
+    function sortByCategory(list) {
+      categoryCounts = {};
+      list.forEach((f) => {
+        const c = catName(f);
+        categoryCounts[c] = (categoryCounts[c] || 0) + 1;
+      });
+      const rank = (f) => {
+        const i = CATEGORY_ORDER.indexOf(catName(f));
+        return i === -1 ? CATEGORY_ORDER.length : i;
+      };
+      return list
+        .map((f, i) => ({ f: f, i: i }))
+        .sort((a, b) => rank(a.f) - rank(b.f) || a.i - b.i)
+        .map((x) => x.f);
+    }
 
     function rgbToLab(r, g, b) {
       const lin = (v) => {
@@ -227,7 +262,7 @@
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          frames = JSON.parse(reader.result);
+                    frames = sortByCategory(JSON.parse(reader.result));
           status.textContent = frames.length + " frames found.";
           go.disabled = frames.length === 0;
         } catch (err) {
@@ -282,8 +317,10 @@
             title: f.title,
             link: f.link,
             note: f.note || "",
-            palette: pal.palette,
+                        palette: pal.palette,
             shares: pal.shares,
+            category: catName(f),
+            categoryCount: categoryCounts[catName(f)],
             bytes: toBytes(f.image)
           }
         }, "*");
