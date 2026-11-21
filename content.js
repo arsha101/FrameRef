@@ -24,6 +24,10 @@ function getChannel() {
   return "";
 }
 
+function overlayParent() {
+  return document.fullscreenElement || document.body;
+}
+
 function showToast(message) {
   const toast = document.createElement("div");
   toast.textContent = message;
@@ -31,7 +35,7 @@ function showToast(message) {
     "position:fixed;top:80px;left:20px;z-index:2147483647;padding:10px 16px;" +
     "background:#111;color:#fff;font-size:15px;border-radius:8px;" +
     "box-shadow:0 2px 10px rgba(0,0,0,0.5);";
-  document.body.appendChild(toast);
+  overlayParent().appendChild(toast);
   setTimeout(() => toast.remove(), 3000);
 }
 
@@ -43,6 +47,110 @@ function parseLink(link) {
 
 function watchLink(videoId, seconds) {
   return "https://www.youtube.com/watch?v=" + videoId + "&t=" + seconds + "s";
+}
+
+const CATEGORY_KEYS = [
+  ["1", "Heading / Chapter cards"],
+  ["2", "Two elements"],
+  ["3", "Three elements"],
+  ["4", "Multiple elements"],
+  ["5", "Map animations"],
+  ["6", "Graph animations"],
+  ["7", "Text highlight animations"],
+  ["8", "Text behind / beside narrator"],
+  ["9", "Bar chart"],
+  ["0", "Pie chart"],
+  ["-", "Talking head"],
+  ["=", "Other"]
+];
+
+let pickerEl = null;
+let pickerTimer = null;
+let pickerFor = null;
+
+function closePicker() {
+  clearTimeout(pickerTimer);
+  window.removeEventListener("keydown", onPickerKey, true);
+  if (pickerEl) {
+    pickerEl.remove();
+    pickerEl = null;
+  }
+}
+
+function chooseCategory(savedAt, category) {
+  closePicker();
+  try {
+    chrome.storage.local.get({ frames: [] }, (data) => {
+      const target = data.frames.find((x) => x.savedAt === savedAt);
+      if (!target) return;
+      target.category = category;
+      target.field = "Editing";
+      chrome.storage.local.set({ frames: data.frames }, () => {
+        showToast("Category: " + category);
+      });
+    });
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+function onPickerKey(e) {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const el = document.activeElement;
+  if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closePicker();
+    return;
+  }
+  const hit = CATEGORY_KEYS.find((c) => c[0] === e.key);
+  if (!hit) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  chooseCategory(pickerFor, hit[1]);
+}
+
+function showCategoryPicker(savedAt) {
+  closePicker();
+  pickerFor = savedAt;
+
+  const box = document.createElement("div");
+  box.style.cssText =
+    "position:fixed;top:130px;left:20px;z-index:2147483647;width:280px;padding:10px;" +
+    "background:#111;color:#fff;font:14px Arial,sans-serif;border-radius:10px;" +
+    "box-shadow:0 2px 12px rgba(0,0,0,0.6);";
+  box.addEventListener("click", (e) => e.stopPropagation());
+  box.addEventListener("mousedown", (e) => e.stopPropagation());
+
+  const head = document.createElement("div");
+  head.textContent = "Pick a category (Esc to skip)";
+  head.style.cssText = "font-weight:bold;margin-bottom:8px;";
+  box.appendChild(head);
+
+  CATEGORY_KEYS.forEach((c) => {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:10px;align-items:center;padding:4px 6px;border-radius:6px;cursor:pointer;";
+
+    const key = document.createElement("span");
+    key.textContent = c[0];
+    key.style.cssText = "display:inline-block;width:22px;text-align:center;background:#333;border-radius:4px;";
+
+    const name = document.createElement("span");
+    name.textContent = c[1];
+
+    row.appendChild(key);
+    row.appendChild(name);
+    row.addEventListener("mouseenter", () => (row.style.background = "#2a2a2a"));
+    row.addEventListener("mouseleave", () => (row.style.background = "transparent"));
+    row.addEventListener("click", () => chooseCategory(savedAt, c[1]));
+    box.appendChild(row);
+  });
+
+  overlayParent().appendChild(box);
+  pickerEl = box;
+  window.addEventListener("keydown", onPickerKey, true);
+  pickerTimer = setTimeout(closePicker, 10000);
 }
 
 const PALETTE_SIZE = 5;
@@ -58,7 +166,7 @@ function rgbToLab(r, g, b) {
   let x = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047;
   let y = R * 0.2126 + G * 0.7152 + B * 0.0722;
   let z = (B * 0.9505 + G * 0.1192 + R * 0.0193) / 1.08883;
-    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
   x = f(x); y = f(y); z = f(z);
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
@@ -132,7 +240,7 @@ function computePalette(source) {
     while (w - colEnd < colLimit && colIsBar(colEnd - 1)) colEnd--;
   }
 
-   const lab = [];
+  const lab = [];
   for (let y = rowStart; y < rowEnd; y++) {
     for (let x = colStart; x < colEnd; x++) {
       const i = (y * w + x) * 4;
@@ -292,8 +400,7 @@ function copyFrameAndLink(canvas, text, pal) {
   });
 }
 
-function saveFrame(field) {
-  field = field === "Art direction" ? "Art direction" : "Editing";
+function saveFrame() {
   try {
     if (!chrome.runtime || !chrome.runtime.id) {
       showToast("Extension was reloaded. Refresh this page (F5) and try again.");
@@ -314,7 +421,7 @@ function saveFrame(field) {
     const image = canvas.toDataURL("image/jpeg", 0.7);
     const seconds = Math.floor(video.currentTime);
 
-    const pal = computePalette(canvas, 3);
+    const pal = computePalette(canvas);
     const copied = copyFrameAndLink(canvas, watchLink(videoId, seconds), pal).then(() => true, () => false);
 
     chrome.storage.local.get({ frames: [] }, (data) => {
@@ -333,14 +440,17 @@ function saveFrame(field) {
           return;
         }
 
+        const savedAt = Date.now();
+
         frames.push({
           image: image,
           title: getTitle(),
           creator: getChannel(),
-          field: field,
+          field: "Editing",
+          category: "",
           technique: "",
           link: "https://youtu.be/" + videoId + "?t=" + seconds,
-          savedAt: Date.now(),
+          savedAt: savedAt,
           note: "",
           exported: false,
           palette: pal.palette,
@@ -351,7 +461,8 @@ function saveFrame(field) {
           if (chrome.runtime.lastError) {
             showToast("Save failed: " + chrome.runtime.lastError.message);
           } else {
-            showToast("Saved ✓ as " + field + " (" + frames.length + " frames)." + copyNote);
+            showToast("Saved ✓ (" + frames.length + " frames)." + copyNote);
+            showCategoryPicker(savedAt);
           }
         });
       });
@@ -412,10 +523,6 @@ const CAMERA = [
   "M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"
 ];
 
-const PEN = [
-  "M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"
-];
-
 const GRID = [
   "M3 3h7v7H3z",
   "M14 3h7v7h-7z",
@@ -437,26 +544,22 @@ function addButton() {
   if (!controls) return;
 
   const libraryBtn = makeButton("frameref-library-btn", "FrameRef Library (Alt+O)", GRID, openLibrary);
-  const saveBtn = makeButton("frameref-btn", "Save as Editing (Alt+S)", CAMERA, () => saveFrame("Editing"));
-  const artBtn = makeButton("frameref-art-btn", "Save as Art direction (Alt+A)", PEN, () => saveFrame("Art direction"));
+  const saveBtn = makeButton("frameref-btn", "Save frame (Alt+S), then pick a category", CAMERA, () => saveFrame());
 
   controls.prepend(libraryBtn);
-  controls.prepend(artBtn);
   controls.prepend(saveBtn);
 }
 
 document.addEventListener("keydown", (e) => {
   if (!e.altKey) return;
-  if (e.code !== "KeyS" && e.code !== "KeyA" && e.code !== "KeyL" && e.code !== "KeyO") return;
+  if (e.code !== "KeyS" && e.code !== "KeyL" && e.code !== "KeyO") return;
   const el = document.activeElement;
   const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
   if (typing) return;
   e.preventDefault();
-  if (e.code === "KeyS") saveFrame("Editing");
-  else if (e.code === "KeyA") saveFrame("Art direction");
+  if (e.code === "KeyS") saveFrame();
   else if (e.code === "KeyL") copyLinkOnly();
   else openLibrary();
 });
 
 setInterval(addButton, 1000);
-setTimeout(() => showToast("FrameRef v6 loaded"), 1500);
