@@ -1,41 +1,26 @@
-const FIELDS = ["Editing", "Art direction"];
-
-const CATEGORY_LISTS = {
-  "Editing": [
-    "Heading / Chapter cards",
-    "Two elements",
-    "Three elements",
-    "Multiple elements",
-    "Map animations",
-    "Graph animations",
-    "Text highlight animations",
-    "Text behind / beside narrator",
-    "Bar chart",
-    "Pie chart",
-    "Talking head",
-    "Other"
-  ],
-  "Art direction": [
-    "Composition",
-    "Color",
-    "Typography",
-    "Concept",
-    "Layout",
-    "Texture / Material",
-    "Other"
-  ]
-};
-
-function fieldOf(f) { return f.field || "Editing"; }
-function creatorOf(f) { return (f.creator || "").trim(); }
+const CATEGORIES = [
+  "Heading / Chapter cards",
+  "Two elements",
+  "Three elements",
+  "Multiple elements",
+  "Map animations",
+  "Graph animations",
+  "Text highlight animations",
+  "Text behind / beside narrator",
+  "Bar chart",
+  "Pie chart",
+  "Talking head",
+  "Other"
+];
 
 let leadSeconds = 0;
 let allFrames = [];
-const filters = { field: "all", category: "all", creator: "all", technique: "all" };
-let groupBy = "none";
+let filterValue = "all";
 const selected = new Set();
 let delArmed = false;
 let delTimer = null;
+
+function fieldOf(f) { return f.field || "Editing"; }
 
 function formatTime(link) {
   const total = parseInt(link.split("?t=")[1], 10) || 0;
@@ -69,32 +54,17 @@ function flash(button, text) {
   setTimeout(() => (button.textContent = original), 1500);
 }
 
-function matches(value, wanted) {
-  if (wanted === "all") return true;
-  if (wanted === "none") return !value;
-  return value === wanted;
-}
-
 function filterFrames(frames) {
-  return frames.filter((f) =>
-    (filters.field === "all" || fieldOf(f) === filters.field) &&
-    matches(f.category, filters.category) &&
-    matches(creatorOf(f), filters.creator) &&
-    matches(f.technique, filters.technique)
-  );
+  if (filterValue === "all") return frames;
+  if (filterValue === "none") return frames.filter((f) => !f.category);
+  return frames.filter((f) => f.category === filterValue);
 }
 
-function loadAndRender() {
-  chrome.storage.local.get({ frames: [], leadSeconds: 0 }, (data) => {
-    leadSeconds = data.leadSeconds;
-    allFrames = data.frames;
-    const ids = new Set(allFrames.map((f) => f.savedAt));
-    Array.from(selected).forEach((id) => {
-      if (!ids.has(id)) selected.delete(id);
-    });
-    refreshFilters();
-    render(allFrames);
-  });
+function categoryOptions() {
+  const extra = Array.from(
+    new Set(allFrames.map((f) => f.category).filter((c) => c && CATEGORIES.indexOf(c) === -1))
+  ).sort();
+  return CATEGORIES.concat(extra);
 }
 
 function fillSelect(select, options, current) {
@@ -108,97 +78,40 @@ function fillSelect(select, options, current) {
   select.value = options.some((o) => o.value === current) ? current : options[0].value;
 }
 
-function categoriesFor(field) {
-  if (field === "all") {
-    return Array.from(new Set(FIELDS.flatMap((x) => CATEGORY_LISTS[x])));
-  }
-  return CATEGORY_LISTS[field];
+function refreshFilter() {
+  const countOf = (c) => allFrames.filter((f) => f.category === c).length;
+  const none = allFrames.filter((f) => !f.category).length;
+  const options = [
+    { value: "all", label: "All categories (" + allFrames.length + ")" },
+    { value: "none", label: "Uncategorized (" + none + ")" }
+  ].concat(categoryOptions().map((c) => ({ value: c, label: c + " (" + countOf(c) + ")" })));
+  fillSelect(document.getElementById("f-category"), options, filterValue);
+  filterValue = document.getElementById("f-category").value;
 }
 
-function uniqueSorted(list) {
-  return Array.from(new Set(list.filter(Boolean))).sort((a, b) => a.localeCompare(b));
-}
-
-function refreshFilters() {
-  fillSelect(
-    document.getElementById("f-field"),
-    [{ value: "all", label: "All fields" }].concat(FIELDS.map((x) => ({ value: x, label: x }))),
-    filters.field
-  );
-  filters.field = document.getElementById("f-field").value;
-
-  fillSelect(
-    document.getElementById("f-category"),
-    [{ value: "all", label: "All categories" }, { value: "none", label: "Uncategorized" }]
-      .concat(categoriesFor(filters.field).map((x) => ({ value: x, label: x }))),
-    filters.category
-  );
-  filters.category = document.getElementById("f-category").value;
-
-  const creators = uniqueSorted(allFrames.map(creatorOf));
-  fillSelect(
-    document.getElementById("f-creator"),
-    [{ value: "all", label: "All creators" }, { value: "none", label: "No creator" }]
-      .concat(creators.map((x) => ({ value: x, label: x }))),
-    filters.creator
-  );
-  filters.creator = document.getElementById("f-creator").value;
-
-  const techniques = uniqueSorted(allFrames.map((f) => f.technique));
-  fillSelect(
-    document.getElementById("f-technique"),
-    [{ value: "all", label: "All techniques" }, { value: "none", label: "No technique" }]
-      .concat(techniques.map((x) => ({ value: x, label: x }))),
-    filters.technique
-  );
-  filters.technique = document.getElementById("f-technique").value;
-
-  const cl = document.getElementById("creator-list");
-  cl.innerHTML = "";
-  creators.forEach((c) => {
-    const o = document.createElement("option");
-    o.value = c;
-    cl.appendChild(o);
-  });
-  const tl = document.getElementById("technique-list");
-  tl.innerHTML = "";
-  techniques.forEach((t) => {
-    const o = document.createElement("option");
-    o.value = t;
-    tl.appendChild(o);
+function loadAndRender() {
+  chrome.storage.local.get({ frames: [], leadSeconds: 0 }, (data) => {
+    leadSeconds = data.leadSeconds;
+    allFrames = data.frames;
+    const ids = new Set(allFrames.map((f) => f.savedAt));
+    Array.from(selected).forEach((id) => {
+      if (!ids.has(id)) selected.delete(id);
+    });
+    refreshFilter();
+    render(allFrames);
   });
 }
 
-function refreshBulkCategories() {
-  const field = document.getElementById("bulk-field").value;
+function initControls() {
   fillSelect(
     document.getElementById("bulk-category"),
     [{ value: "", label: "Choose category..." }, { value: "__clear", label: "Uncategorized (clear)" }]
-      .concat(CATEGORY_LISTS[field].map((x) => ({ value: x, label: x }))),
+      .concat(CATEGORIES.map((c) => ({ value: c, label: c }))),
     ""
   );
-}
-
-function initCategoryControls() {
-  fillSelect(document.getElementById("bulk-field"), FIELDS.map((x) => ({ value: x, label: x })), FIELDS[0]);
-  refreshBulkCategories();
-  document.getElementById("bulk-field").addEventListener("change", () => {
-    refreshBulkCategories();
-    updateToolbar();
-  });
   document.getElementById("bulk-category").addEventListener("change", updateToolbar);
-  document.getElementById("bulk-creator").addEventListener("input", updateToolbar);
-  document.getElementById("bulk-technique").addEventListener("input", updateToolbar);
-
-  ["field", "category", "creator", "technique"].forEach((k) => {
-    document.getElementById("f-" + k).addEventListener("change", () => {
-      filters[k] = document.getElementById("f-" + k).value;
-      refreshFilters();
-      render(allFrames);
-    });
-  });
-  document.getElementById("group-by").addEventListener("change", (e) => {
-    groupBy = e.target.value;
+  document.getElementById("f-category").addEventListener("change", () => {
+    filterValue = document.getElementById("f-category").value;
     render(allFrames);
   });
 }
@@ -208,15 +121,13 @@ function updateToolbar() {
   const shown = filterFrames(allFrames).length;
   const newCount = allFrames.filter((f) => !f.exported).length;
   const uncategorized = allFrames.filter((f) => !f.category).length;
-  const creatorCount = uniqueSorted(allFrames.map(creatorOf)).length;
-  const noCreator = allFrames.filter((f) => !creatorOf(f)).length;
   const n = selected.size;
 
   let text;
   if (total === 0) {
-    text = "No frames saved yet. Open a YouTube video and click Save Frame.";
+    text = "No frames saved yet. Open a YouTube video and press Alt+S.";
   } else {
-    text = total + " saved frames, " + newCount + " not exported yet, " + uncategorized + " uncategorized, " + creatorCount + " creators, " + noCreator + " without a creator";
+    text = total + " saved frames, " + newCount + " not exported yet, " + uncategorized + " uncategorized";
     if (shown !== total) text += " (showing " + shown + ")";
   }
   document.getElementById("count").textContent = text;
@@ -235,10 +146,6 @@ function updateToolbar() {
 
   document.getElementById("apply-category").disabled =
     n === 0 || !document.getElementById("bulk-category").value;
-  document.getElementById("apply-creator").disabled =
-    n === 0 || !document.getElementById("bulk-creator").value.trim();
-  document.getElementById("apply-technique").disabled =
-    n === 0 || !document.getElementById("bulk-technique").value.trim();
 
   clearTimeout(delTimer);
   delArmed = false;
@@ -292,28 +199,7 @@ function render(frames) {
 
   const sorted = filterFrames(frames).slice().sort((a, b) => b.savedAt - a.savedAt);
 
-  let lastGroup = null;
-  sorted.sort((a, b) => {
-    if (groupBy === "creator") return (creatorOf(a) || "~").localeCompare(creatorOf(b) || "~");
-    if (groupBy === "technique") return (a.technique || "~").localeCompare(b.technique || "~");
-    return 0;
-  });
-
   sorted.forEach((f) => {
-    if (groupBy !== "none") {
-      const key = groupBy === "creator" ? creatorOf(f) : f.technique || "";
-      if (key !== lastGroup) {
-        lastGroup = key;
-        const members = sorted.filter((x) => (groupBy === "creator" ? creatorOf(x) : x.technique || "") === key).length;
-        const head = document.createElement("div");
-        head.className = "group-title";
-        head.textContent = key || (groupBy === "creator" ? "No creator" : "No technique");
-        const count = document.createElement("span");
-        count.textContent = members + " frames";
-        head.appendChild(count);
-        grid.appendChild(head);
-      }
-    }
     const card = document.createElement("div");
     card.className = "card" + (selected.has(f.savedAt) ? " selected" : "");
 
@@ -347,76 +233,21 @@ function render(frames) {
     linkText.className = "time";
     linkText.textContent = watchLink(f.link, leadSeconds);
 
-    const fieldSel = document.createElement("select");
-    fieldSel.className = "category";
-    FIELDS.forEach((x) => {
-      const option = document.createElement("option");
-      option.value = x;
-      option.textContent = x;
-      fieldSel.appendChild(option);
-    });
-    fieldSel.value = fieldOf(f);
-
     const cat = document.createElement("select");
     cat.className = "category";
-    const fillCats = (field) => {
-      cat.innerHTML = "";
-      const noneOption = document.createElement("option");
-      noneOption.value = "";
-      noneOption.textContent = "Uncategorized";
-      cat.appendChild(noneOption);
-      CATEGORY_LISTS[field].forEach((c) => {
-        const option = document.createElement("option");
-        option.value = c;
-        option.textContent = c;
-        cat.appendChild(option);
-      });
-    };
-    fillCats(fieldOf(f));
-    cat.value = f.category || "";
-
-    fieldSel.addEventListener("change", () => {
-      const keep = CATEGORY_LISTS[fieldSel.value].includes(f.category) ? f.category : "";
-      updateFrame(f.savedAt, { field: fieldSel.value, category: keep });
-    });
-    cat.addEventListener("change", () => updateFrame(f.savedAt, { category: cat.value }));
-
-    const creatorIn = document.createElement("input");
-    creatorIn.type = "text";
-    creatorIn.className = "note";
-    creatorIn.setAttribute("list", "creator-list");
-    creatorIn.placeholder = "Creator";
-    creatorIn.value = f.creator || "";
-    creatorIn.addEventListener("change", () => updateFrame(f.savedAt, { creator: creatorIn.value.trim() }));
-
-    const techIn = document.createElement("input");
-    techIn.type = "text";
-    techIn.className = "note";
-    techIn.setAttribute("list", "technique-list");
-    techIn.placeholder = "Technique, e.g. spaced capitals";
-    techIn.value = f.technique || "";
-    techIn.addEventListener("change", () => updateFrame(f.savedAt, { technique: techIn.value.trim() }));
-
-    const row2 = document.createElement("div");
-    row2.className = "row2";
-    row2.appendChild(fieldSel);
-    row2.appendChild(cat);
+    fillSelect(
+      cat,
+      [{ value: "", label: "Uncategorized" }].concat(categoryOptions().map((c) => ({ value: c, label: c }))),
+      f.category || ""
+    );
+    cat.addEventListener("change", () => updateFrame(f.savedAt, { category: cat.value, field: "Editing" }));
 
     const note = document.createElement("input");
     note.type = "text";
     note.className = "note";
     note.placeholder = "Add a note, e.g. map with animated people";
     note.value = f.note || "";
-    note.addEventListener("change", () => {
-      f.note = note.value;
-      chrome.storage.local.get({ frames: [] }, (data) => {
-        const target = data.frames.find((x) => x.savedAt === f.savedAt);
-        if (target) {
-          target.note = note.value;
-          chrome.storage.local.set({ frames: data.frames });
-        }
-      });
-    });
+    note.addEventListener("change", () => updateFrame(f.savedAt, { note: note.value }));
 
     const actions = document.createElement("div");
     actions.className = "actions";
@@ -477,9 +308,7 @@ function render(frames) {
     info.appendChild(title);
     info.appendChild(time);
     info.appendChild(linkText);
-    info.appendChild(row2);
-    info.appendChild(creatorIn);
-    info.appendChild(techIn);
+    info.appendChild(cat);
     info.appendChild(note);
     info.appendChild(actions);
 
@@ -510,8 +339,8 @@ function exportFrames(pick) {
       note: f.note || "",
       category: f.category || "",
       field: fieldOf(f),
-      creator: f.creator || "",
-      technique: f.technique || "",
+      creator: "",
+      technique: "",
       palette: f.palette || [],
       shares: f.shares || [],
       savedAt: f.savedAt,
@@ -542,6 +371,16 @@ function setExportedFlag(value) {
   });
 }
 
+function bulkPatch(patch) {
+  if (selected.size === 0) return;
+  chrome.storage.local.get({ frames: [] }, (data) => {
+    data.frames.forEach((f) => {
+      if (selected.has(f.savedAt)) Object.assign(f, patch);
+    });
+    chrome.storage.local.set({ frames: data.frames }, loadAndRender);
+  });
+}
+
 document.getElementById("select-all").addEventListener("click", () => {
   filterFrames(allFrames).forEach((f) => selected.add(f.savedAt));
   render(allFrames);
@@ -558,34 +397,12 @@ document.getElementById("export").addEventListener("click", () => exportFrames((
 document.getElementById("mark-exported").addEventListener("click", () => setExportedFlag(true));
 document.getElementById("mark-new").addEventListener("click", () => setExportedFlag(false));
 
-function bulkPatch(patch) {
-  if (selected.size === 0) return;
-  chrome.storage.local.get({ frames: [] }, (data) => {
-    data.frames.forEach((f) => {
-      if (selected.has(f.savedAt)) Object.assign(f, patch);
-    });
-    chrome.storage.local.set({ frames: data.frames }, loadAndRender);
-  });
-}
-
 document.getElementById("apply-category").addEventListener("click", () => {
-  const value = document.getElementById("bulk-category").value;
+  const select = document.getElementById("bulk-category");
+  const value = select.value;
   if (!value) return;
-  bulkPatch({ field: document.getElementById("bulk-field").value, category: value === "__clear" ? "" : value });
-});
-
-document.getElementById("apply-creator").addEventListener("click", () => {
-  const input = document.getElementById("bulk-creator");
-  if (!input.value.trim()) return;
-  bulkPatch({ creator: input.value.trim() });
-  input.value = "";
-});
-
-document.getElementById("apply-technique").addEventListener("click", () => {
-  const input = document.getElementById("bulk-technique");
-  if (!input.value.trim()) return;
-  bulkPatch({ technique: input.value.trim() });
-  input.value = "";
+  bulkPatch({ category: value === "__clear" ? "" : value, field: "Editing" });
+  select.value = "";
 });
 
 document.getElementById("delete-selected").addEventListener("click", () => {
@@ -658,5 +475,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.frames) loadAndRender();
 });
 
-initCategoryControls();
+initControls();
 loadAndRender();
