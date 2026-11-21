@@ -8,6 +8,22 @@ function getTitle() {
   return document.title.replace(" - YouTube", "");
 }
 
+function getChannel() {
+  const tries = [
+    () => document.querySelector("ytd-video-owner-renderer ytd-channel-name a"),
+    () => document.querySelector("#owner ytd-channel-name a"),
+    () => document.querySelector("#upload-info ytd-channel-name a"),
+    () => document.querySelector("ytd-channel-name yt-formatted-string a")
+  ];
+  for (const t of tries) {
+    const el = t();
+    if (el && el.textContent.trim()) return el.textContent.trim();
+  }
+  const meta = document.querySelector('span[itemprop="author"] link[itemprop="name"]');
+  if (meta && meta.getAttribute("content")) return meta.getAttribute("content").trim();
+  return "";
+}
+
 function showToast(message) {
   const toast = document.createElement("div");
   toast.textContent = message;
@@ -276,7 +292,8 @@ function copyFrameAndLink(canvas, text, pal) {
   });
 }
 
-function saveFrame() {
+function saveFrame(field) {
+  field = field === "Art direction" ? "Art direction" : "Editing";
   try {
     if (!chrome.runtime || !chrome.runtime.id) {
       showToast("Extension was reloaded. Refresh this page (F5) and try again.");
@@ -319,6 +336,9 @@ function saveFrame() {
         frames.push({
           image: image,
           title: getTitle(),
+          creator: getChannel(),
+          field: field,
+          technique: "",
           link: "https://youtu.be/" + videoId + "?t=" + seconds,
           savedAt: Date.now(),
           note: "",
@@ -331,7 +351,7 @@ function saveFrame() {
           if (chrome.runtime.lastError) {
             showToast("Save failed: " + chrome.runtime.lastError.message);
           } else {
-            showToast("Saved ✓ (" + frames.length + " frames)." + copyNote);
+            showToast("Saved ✓ as " + field + " (" + frames.length + " frames)." + copyNote);
           }
         });
       });
@@ -392,6 +412,10 @@ const CAMERA = [
   "M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"
 ];
 
+const PEN = [
+  "M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"
+];
+
 const GRID = [
   "M3 3h7v7H3z",
   "M14 3h7v7h-7z",
@@ -413,23 +437,26 @@ function addButton() {
   if (!controls) return;
 
   const libraryBtn = makeButton("frameref-library-btn", "FrameRef Library (Alt+O)", GRID, openLibrary);
-  const saveBtn = makeButton("frameref-btn", "Save Frame (Alt+S)", CAMERA, saveFrame);
+  const saveBtn = makeButton("frameref-btn", "Save as Editing (Alt+S)", CAMERA, () => saveFrame("Editing"));
+  const artBtn = makeButton("frameref-art-btn", "Save as Art direction (Alt+A)", PEN, () => saveFrame("Art direction"));
 
   controls.prepend(libraryBtn);
+  controls.prepend(artBtn);
   controls.prepend(saveBtn);
 }
 
 document.addEventListener("keydown", (e) => {
   if (!e.altKey) return;
-  if (e.code !== "KeyS" && e.code !== "KeyL" && e.code !== "KeyO") return;
+  if (e.code !== "KeyS" && e.code !== "KeyA" && e.code !== "KeyL" && e.code !== "KeyO") return;
   const el = document.activeElement;
   const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
   if (typing) return;
   e.preventDefault();
-  if (e.code === "KeyS") saveFrame();
+  if (e.code === "KeyS") saveFrame("Editing");
+  else if (e.code === "KeyA") saveFrame("Art direction");
   else if (e.code === "KeyL") copyLinkOnly();
   else openLibrary();
 });
 
 setInterval(addButton, 1000);
-setTimeout(() => showToast("FrameRef v5 loaded"), 1500);
+setTimeout(() => showToast("FrameRef v6 loaded"), 1500);

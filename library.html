@@ -18,13 +18,32 @@
     <button id="mark-new" class="copy">Mark selected as new</button>
     <button id="delete-selected" class="delete">Delete selected</button>
     <button id="import" class="copy">Import file</button>
+    <a href="map.html" class="copy linkbtn">Open map</a>
     <input type="file" id="import-file" accept=".json" style="display:none">
   </div>
   <div class="toolbar">
-    <label>Show: <select id="filter"></select></label>
-    <select id="bulk-category"></select>
-    <button id="apply-category" class="copy">Set category for selected</button>
+    <label>Field: <select id="f-field"></select></label>
+    <label>Category: <select id="f-category"></select></label>
+    <label>Creator: <select id="f-creator"></select></label>
+    <label>Technique: <select id="f-technique"></select></label>
+    <label>Group by: <select id="group-by">
+      <option value="none">Nothing</option>
+      <option value="creator">Creator</option>
+      <option value="technique">Technique</option>
+    </select></label>
   </div>
+  <div class="toolbar">
+    <span class="lbl">For selected frames:</span>
+    <select id="bulk-field"></select>
+    <select id="bulk-category"></select>
+    <button id="apply-category" class="copy">Set field + category</button>
+    <input type="text" id="bulk-creator" class="bulk-input" list="creator-list" placeholder="Creator name">
+    <button id="apply-creator" class="copy">Set creator</button>
+    <input type="text" id="bulk-technique" class="bulk-input" list="technique-list" placeholder="Technique">
+    <button id="apply-technique" class="copy">Set technique</button>
+  </div>
+  <datalist id="creator-list"></datalist>
+  <datalist id="technique-list"></datalist>
   <div id="grid"></div>
   <script src="library.js"></script>
 </body>

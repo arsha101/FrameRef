@@ -12,6 +12,7 @@
     "menu": [
     { "name": "Import frames", "command": "import" },
     { "name": "Make links clickable", "command": "links" },
-    { "name": "Fit sections to frames", "command": "fit" }
+    { "name": "Fit sections to frames", "command": "fit" },
+    { "name": "Build map", "command": "map" }
   ]
 }

@@ -31,6 +31,7 @@ const CHIP_GAP = 4;
 const CHIP_HEIGHT = 40;
 const PAD = 60;
 const SECTION_GAP = 160;
+const LABEL_HEIGHT = 44;
 
 let current = null;
 let touched = [];
@@ -96,12 +97,36 @@ function finalizeSection() {
   current = null;
 }
 
+function startCreatorBand(creatorKey) {
+  const c = current;
+  const top = c.bottom <= PAD ? PAD : c.bottom + GAP * 2;
+  c.creator = creatorKey;
+  c.col = 0;
+  c.rowHeight = 0;
+  if (creatorKey) {
+    const label = figma.createText();
+    label.fontName = { family: "Inter", style: "Regular" };
+    label.fontSize = 24;
+    label.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
+    label.characters = creatorKey;
+    label.name = "Creator: " + creatorKey;
+    c.node.appendChild(label);
+    label.x = PAD;
+    label.y = top;
+    c.rowY = top + LABEL_HEIGHT;
+  } else {
+    c.rowY = top;
+  }
+  c.bottom = Math.max(c.bottom, c.rowY);
+}
+
 function startSection(category) {
   finalizeSection();
 
   let node = findSection(category);
   let isNew = false;
   let state;
+  let lastCreator = null;
 
   if (node) {
     node.name = category;
@@ -116,6 +141,7 @@ function startSection(category) {
         bottom = Math.max(bottom, f.y + f.height);
       });
       const lastRow = frames.filter((f) => Math.abs(f.y - lastY) < 20);
+      lastCreator = lastRow[0].getPluginData("creator") || "";
       const rowHeight = Math.max(...lastRow.map((f) => f.height));
       if (lastRow.length >= COLUMNS) {
         state = { col: 0, rowY: lastY + rowHeight + GAP * 2, rowHeight: 0, bottom: bottom };
@@ -144,6 +170,7 @@ function startSection(category) {
   current = {
     node: node,
     isNew: isNew,
+    creator: lastCreator,
     name: category,
     oldHeight: node.height,
     col: state.col,
@@ -174,6 +201,239 @@ function fitAllSections() {
   figma.closePlugin("Resized " + sections.length + " sections to fit their frames");
 }
 
+
+// ---------------------------------------------------------------
+// Build map: Field > Category > Technique > Frames, drawn on canvas
+// ---------------------------------------------------------------
+const MAP_NAME = "FrameRef Map";
+const CREATOR_COLORS = ["#e4572e", "#2f9e8f", "#6c8cff", "#d4a017", "#b5499b", "#8fbf3f", "#ff8a3d", "#2bb3d6"];
+const MAP_NODE_H = 60;
+const THUMB_W = 200;
+const THUMB_H = 113;
+const THUMB_GAP = 16;
+const THUMB_COLS = 5;
+const CELL_H = THUMB_H + 36;
+const MAP_FIELDS = ["Editing", "Art direction"];
+
+function parseSection(s) {
+  const raw = s.name.replace(/\s*\(\d+\)\s*$/, "").trim();
+  if (raw.toLowerCase().indexOf("art direction / ") === 0) {
+    return { field: "Art direction", category: raw.slice(16).trim() || "Uncategorized" };
+  }
+  return { field: "Editing", category: raw || "Uncategorized" };
+}
+
+function collectMapData() {
+  const byField = {};
+  const creators = [];
+  let total = 0;
+  pageSections().forEach((s) => {
+    if (baseName(s.name) === MAP_NAME.toLowerCase()) return;
+    const p = parseSection(s);
+    s.children.filter((c) => c.type === "FRAME").forEach((f) => {
+      const rect = f.children.find(
+        (c) => c.type === "RECTANGLE" && Array.isArray(c.fills) && c.fills[0] && c.fills[0].type === "IMAGE"
+      );
+      if (!rect) return;
+      const creator = f.getPluginData("creator") || "Unknown creator";
+      const tech = f.getPluginData("technique") || "Untagged";
+      if (creators.indexOf(creator) === -1) creators.push(creator);
+      const fieldMap = (byField[p.field] = byField[p.field] || {});
+      const catMap = (fieldMap[p.category] = fieldMap[p.category] || {});
+      (catMap[tech] = catMap[tech] || []).push({
+        hash: rect.fills[0].imageHash,
+        creator: creator,
+        title: f.name
+      });
+      total++;
+    });
+  });
+  return { byField: byField, creators: creators, total: total };
+}
+
+function shorten(t, n) {
+  return t.length > n ? t.slice(0, n - 1) + "…" : t;
+}
+
+function addCurve(parent, x1, y1, x2, y2, hex, weight, opacity) {
+  const v = figma.createVector();
+  const minX = Math.min(x1, x2);
+  const minY = Math.min(y1, y2);
+  const dx = (x2 - x1) / 2;
+  const d =
+    "M " + (x1 - minX) + " " + (y1 - minY) +
+    " C " + (x1 + dx - minX) + " " + (y1 - minY) +
+    " " + (x2 - dx - minX) + " " + (y2 - minY) +
+    " " + (x2 - minX) + " " + (y2 - minY);
+  v.vectorPaths = [{ windingRule: "NONE", data: d }];
+  v.fills = [];
+  v.strokes = [{ type: "SOLID", color: hexToRgb(hex), opacity: opacity }];
+  v.strokeWeight = weight;
+  v.name = "line";
+  parent.appendChild(v);
+  v.x = minX;
+  v.y = minY;
+}
+
+function addText(parent, str, size, color, x, y, w) {
+  const t = figma.createText();
+  t.fontName = { family: "Inter", style: "Regular" };
+  t.fontSize = size;
+  t.fills = [{ type: "SOLID", color: color }];
+  t.characters = str;
+  if (w) {
+    t.textAutoResize = "HEIGHT";
+    t.resize(w, size + 4);
+  }
+  parent.appendChild(t);
+  t.x = x;
+  t.y = y;
+  return t;
+}
+
+function addNode(parent, x, y, w, name, sub, hex) {
+  const f = figma.createFrame();
+  f.name = name;
+  f.resize(w, MAP_NODE_H);
+  f.cornerRadius = 10;
+  f.fills = [{ type: "SOLID", color: { r: 0.24, g: 0.24, b: 0.27 } }];
+  f.strokes = [{ type: "SOLID", color: hexToRgb(hex) }];
+  f.strokeWeight = 1.5;
+  f.clipsContent = false;
+  addText(f, shorten(name, 26), 16, { r: 1, g: 1, b: 1 }, 14, 11, w - 28);
+  addText(f, sub, 11, { r: 0.65, g: 0.65, b: 0.7 }, 14, 36, w - 28);
+  parent.appendChild(f);
+  f.x = x;
+  f.y = y;
+}
+
+async function buildMap() {
+  await figma.loadFontAsync({ family: "Inter", style: "Regular" });
+  const data = collectMapData();
+  if (!data.total) {
+    figma.closePlugin("No imported frames found on this page. Import frames first.");
+    return;
+  }
+
+  pageSections()
+    .filter((n) => baseName(n.name) === MAP_NAME.toLowerCase())
+    .forEach((n) => n.remove());
+
+  const colorOf = (name) => CREATOR_COLORS[data.creators.indexOf(name) % CREATOR_COLORS.length];
+
+  // layout, top to bottom
+  const X_FIELD = PAD;
+  const X_CAT = X_FIELD + 200 + 90;
+  const X_TECH = X_CAT + 240 + 90;
+  const X_FRAMES = X_TECH + 260 + 120;
+  let y = PAD + 110;
+  const layout = [];
+  MAP_FIELDS.forEach((fname) => {
+    const cats = data.byField[fname];
+    if (!cats) return;
+    const field = { name: fname, cats: [], count: 0 };
+    Object.keys(cats).forEach((cname) => {
+      const cat = { name: cname, techs: [], count: 0 };
+      Object.keys(cats[cname]).forEach((tname) => {
+        const items = cats[cname][tname].slice().sort((a, b) => a.creator.localeCompare(b.creator));
+        const rows = Math.ceil(items.length / THUMB_COLS);
+        const height = Math.max(MAP_NODE_H, rows * CELL_H) ;
+        cat.techs.push({ name: tname, items: items, top: y, height: height, mid: y + height / 2 });
+        y += height + 28;
+        cat.count += items.length;
+      });
+      cat.mid = (cat.techs[0].mid + cat.techs[cat.techs.length - 1].mid) / 2;
+      y += 18;
+      field.count += cat.count;
+      field.cats.push(cat);
+    });
+    field.mid = (field.cats[0].mid + field.cats[field.cats.length - 1].mid) / 2;
+    y += 24;
+    layout.push(field);
+  });
+
+  const section = figma.createSection();
+  section.name = MAP_NAME;
+  const others = pageSections().filter((n) => n !== section);
+  let left = null;
+  let bottom = null;
+  others.forEach((s) => {
+    if (left === null || s.x < left) left = s.x;
+    if (bottom === null || s.y + s.height > bottom) bottom = s.y + s.height;
+  });
+  section.x = left !== null ? left : Math.round(figma.viewport.center.x);
+  section.y = bottom !== null ? bottom + SECTION_GAP : Math.round(figma.viewport.center.y);
+  section.fills = [{ type: "SOLID", color: { r: 0.17, g: 0.17, b: 0.17 } }];
+  section.resizeWithoutConstraints(1200, 600);
+
+  // lines first, so nodes and thumbnails sit on top
+  layout.forEach((f) => {
+    f.cats.forEach((c) => {
+      addCurve(section, X_FIELD + 200, f.mid, X_CAT, c.mid, "#8794ff", 1.5, 0.8);
+      c.techs.forEach((t) => {
+        addCurve(section, X_CAT + 240, c.mid, X_TECH, t.mid, "#8794ff", 1.5, 0.8);
+        t.items.forEach((it, i) => {
+          const col = i % THUMB_COLS;
+          const row = Math.floor(i / THUMB_COLS);
+          const ty = t.top + row * CELL_H + THUMB_H / 2;
+          addCurve(section, X_TECH + 260, t.mid, X_FRAMES + col * (THUMB_W + THUMB_GAP), ty, colorOf(it.creator), 1, 0.45);
+        });
+      });
+    });
+  });
+
+  // legend
+  addText(section, "FrameRef Map", 28, { r: 1, g: 1, b: 1 }, PAD, PAD, 400);
+  let lx = PAD;
+  data.creators.forEach((name) => {
+    const sw = figma.createRectangle();
+    sw.resize(14, 14);
+    sw.cornerRadius = 7;
+    sw.fills = [{ type: "SOLID", color: hexToRgb(colorOf(name)) }];
+    section.appendChild(sw);
+    sw.x = lx;
+    sw.y = PAD + 52;
+    addText(section, name, 13, { r: 0.85, g: 0.85, b: 0.9 }, lx + 22, PAD + 50);
+    lx += 22 + name.length * 8 + 28;
+  });
+
+  layout.forEach((f) => {
+    addNode(section, X_FIELD, f.mid - MAP_NODE_H / 2, 200, f.name, f.count + " frames", "#8794ff");
+    f.cats.forEach((c) => {
+      addNode(section, X_CAT, c.mid - MAP_NODE_H / 2, 240, c.name, c.count + " frames", "#8794ff");
+      c.techs.forEach((t) => {
+        addNode(section, X_TECH, t.mid - MAP_NODE_H / 2, 260, t.name, t.items.length + " frames", "#c9ceda");
+        t.items.forEach((it, i) => {
+          const col = i % THUMB_COLS;
+          const row = Math.floor(i / THUMB_COLS);
+          const tx = X_FRAMES + col * (THUMB_W + THUMB_GAP);
+          const ty = t.top + row * CELL_H;
+          const rect = figma.createRectangle();
+          rect.name = it.title;
+          rect.resize(THUMB_W, THUMB_H);
+          rect.cornerRadius = 4;
+          rect.fills = [{ type: "IMAGE", imageHash: it.hash, scaleMode: "FILL" }];
+          section.appendChild(rect);
+          rect.x = tx;
+          rect.y = ty;
+          const bar = figma.createRectangle();
+          bar.resize(THUMB_W, 5);
+          bar.fills = [{ type: "SOLID", color: hexToRgb(colorOf(it.creator)) }];
+          section.appendChild(bar);
+          bar.x = tx;
+          bar.y = ty + THUMB_H + 3;
+          addText(section, shorten(it.creator, 28), 10, { r: 0.7, g: 0.7, b: 0.75 }, tx, ty + THUMB_H + 12);
+        });
+      });
+    });
+  });
+
+  const b = childBounds(section);
+  section.resizeWithoutConstraints(Math.max(b.right + PAD, 600), Math.max(b.bottom + PAD, 400));
+  figma.viewport.scrollAndZoomIntoView([section]);
+  figma.closePlugin("Map built: " + data.total + " frames, " + layout.length + " fields");
+}
+
 async function handleMessage(msg) {
   if (msg.type === "frame") {
     try {
@@ -190,6 +450,11 @@ async function handleMessage(msg) {
         startSection(categoryName);
       }
 
+      const creatorKey = (msg.creator || "").trim();
+      if (current.creator === null || current.creator !== creatorKey) {
+        startCreatorBand(creatorKey);
+      }
+
       const image = figma.createImage(msg.bytes);
       const size = await image.getSizeAsync();
       const imageHeight = Math.round((WIDTH * size.height) / size.width);
@@ -198,6 +463,20 @@ async function handleMessage(msg) {
       const grey = [{ type: "SOLID", color: { r: 0.6, g: 0.6, b: 0.6 } }];
       const children = [];
       let y = 0;
+
+      if (msg.technique) {
+        const techText = figma.createText();
+        techText.fontName = { family: "Inter", style: "Regular" };
+        techText.fontSize = 13;
+        techText.fills = [{ type: "SOLID", color: { r: 0.53, g: 0.58, b: 1 } }];
+        techText.characters = msg.technique;
+        techText.textAutoResize = "HEIGHT";
+        techText.resize(WIDTH, 16);
+        techText.x = 0;
+        techText.y = 0;
+        children.push(techText);
+        y = techText.height + 6;
+      }
 
       if (msg.note) {
         const noteText = figma.createText();
@@ -208,9 +487,9 @@ async function handleMessage(msg) {
         noteText.textAutoResize = "HEIGHT";
         noteText.resize(WIDTH, 18);
         noteText.x = 0;
-        noteText.y = 0;
+        noteText.y = y;
         children.push(noteText);
-        y = noteText.height + 6;
+        y = y + noteText.height + 6;
       }
 
       const text = figma.createText();
@@ -281,6 +560,9 @@ async function handleMessage(msg) {
 
       const item = figma.createFrame();
       item.name = msg.title;
+      item.setPluginData("creator", creatorKey);
+      item.setPluginData("technique", msg.technique || "");
+      item.setPluginData("field", msg.field || "Editing");
       item.fills = [];
       item.clipsContent = false;
       item.resize(WIDTH, bottom);
@@ -313,6 +595,8 @@ async function handleMessage(msg) {
 
 if (figma.command === "links") {
   makeLinksClickable();
+} else if (figma.command === "map") {
+  buildMap();
 } else if (figma.command === "fit") {
   fitAllSections();
 } else {

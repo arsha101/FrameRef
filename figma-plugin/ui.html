@@ -20,24 +20,57 @@
     const MERGE_DISTANCE = 16;
     const SKIP_BARS = true;
     const USE_STORED_PALETTE = false;
-        const CATEGORY_ORDER = [
-      "Heading / Chapter cards",
-      "Two elements",
-      "Three elements",
-      "Multiple elements",
-      "Map animations",
-      "Graph animations",
-      "Text highlight animations",
-      "Text behind / beside narrator",
-      "Bar chart",
-      "Pie chart",
-      "Talking head",
-      "Other"
-    ];
+    const FIELD_ORDER = ["Editing", "Art direction"];
+    const FIELD_CATEGORIES = {
+      "Editing": [
+        "Heading / Chapter cards",
+        "Two elements",
+        "Three elements",
+        "Multiple elements",
+        "Map animations",
+        "Graph animations",
+        "Text highlight animations",
+        "Text behind / beside narrator",
+        "Bar chart",
+        "Pie chart",
+        "Talking head",
+        "Other"
+      ],
+      "Art direction": [
+        "Composition",
+        "Color",
+        "Typography",
+        "Concept",
+        "Layout",
+        "Texture / Material",
+        "Other"
+      ]
+    };
     let categoryCounts = {};
 
+    function fieldName(f) {
+      return f.field === "Art direction" ? "Art direction" : "Editing";
+    }
+
+    // Editing keeps the plain category name so existing sections are reused.
+    // Art direction sections are prefixed, because "Other" exists in both fields.
     function catName(f) {
-      return f.category && CATEGORY_ORDER.indexOf(f.category) !== -1 ? f.category : "Uncategorized";
+      const field = fieldName(f);
+      const ok = f.category && FIELD_CATEGORIES[field].indexOf(f.category) !== -1;
+      const base = ok ? f.category : "Uncategorized";
+      return field === "Editing" ? base : "Art direction / " + base;
+    }
+
+    function rank(f) {
+      const field = fieldName(f);
+      const i = FIELD_CATEGORIES[field].indexOf(f.category);
+      const within = i === -1 ? FIELD_CATEGORIES[field].length : i;
+      return FIELD_ORDER.indexOf(field) * 100 + within;
+    }
+
+    function textKey(v) {
+      const t = (v || "").trim();
+      return t ? "0" + t.toLowerCase() : "1";
     }
 
     function sortByCategory(list) {
@@ -46,13 +79,13 @@
         const c = catName(f);
         categoryCounts[c] = (categoryCounts[c] || 0) + 1;
       });
-      const rank = (f) => {
-        const i = CATEGORY_ORDER.indexOf(catName(f));
-        return i === -1 ? CATEGORY_ORDER.length : i;
-      };
       return list
         .map((f, i) => ({ f: f, i: i }))
-        .sort((a, b) => rank(a.f) - rank(b.f) || a.i - b.i)
+        .sort((a, b) =>
+          rank(a.f) - rank(b.f) ||
+          textKey(a.f.creator).localeCompare(textKey(b.f.creator)) ||
+          textKey(a.f.technique).localeCompare(textKey(b.f.technique)) ||
+          a.i - b.i)
         .map((x) => x.f);
     }
 
@@ -320,6 +353,9 @@
                         palette: pal.palette,
             shares: pal.shares,
             category: catName(f),
+            field: fieldName(f),
+            creator: (f.creator || "").trim(),
+            technique: (f.technique || "").trim(),
             categoryCount: categoryCounts[catName(f)],
             bytes: toBytes(f.image)
           }
