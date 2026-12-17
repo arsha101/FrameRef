@@ -561,6 +561,9 @@ async function buildCanvasMap(incoming, force) {
   const groups = groupItems(m.all);
   const L = layoutMap(groups);
   const origin = mapOrigin(existing, legacy.sections);
+  const hiddenBefore = existing.mapFrames.length
+    ? categoryState(existing.mapFrames[0]).filter((s) => !s.on).map((s) => s.name)
+    : [];
 
   const map = figma.createFrame();
   try {
@@ -577,21 +580,43 @@ async function buildCanvasMap(incoming, force) {
     addText(map, plural(m.all.length) + " in " + groups.length + (groups.length === 1 ? " category" : " categories") +
       ". Ctrl+F finds a frame by title, channel, category or note.", 20, GREY, 80, 124);
 
-    L.cats.forEach((c, i) => {
-      const hex = CAT_COLORS[i % CAT_COLORS.length];
-      addLink(map, L.hub.x, L.hub.y, c.x, c.y, hex, 3, 0.9);
-      c.cards.forEach((k) => addLink(map, c.x, c.y, k.x + k.w / 2, k.y + k.h / 2, hex, 1.5, 0.55));
-    });
+    // Draws into map and wraps what was drawn in one group.
+    const groupOf = async (draw) => {
+      const before = map.children.length;
+      await draw();
+      return figma.group(map.children.slice(before), map);
+    };
 
-    addCircle(map, L.hub.x, L.hub.y, L.hub.r, "All frames", plural(m.all.length), "#8794ff", true);
+    L.cats.forEach((c, i) => addLink(map, L.hub.x, L.hub.y, c.x, c.y, CAT_COLORS[i % CAT_COLORS.length], 3, 0.9));
+
+    // Per category: its lines and cards (hidden by the filter) ...
     for (let i = 0; i < L.cats.length; i++) {
       const c = L.cats[i];
-      addCircle(map, c.x, c.y, c.r, c.name, plural(groups[i].items.length), CAT_COLORS[i % CAT_COLORS.length], false);
-      for (let j = 0; j < c.cards.length; j++) {
-        await addCard(map, groups[i].items[j], c.cards[j]);
-      }
+      const hex = CAT_COLORS[i % CAT_COLORS.length];
+      const g = await groupOf(async () => {
+        c.cards.forEach((k) => addLink(map, c.x, c.y, k.x + k.w / 2, k.y + k.h / 2, hex, 1.5, 0.55));
+        for (let j = 0; j < c.cards.length; j++) await addCard(map, groups[i].items[j], c.cards[j]);
+      });
+      g.name = "Frames: " + c.name;
+      g.setPluginData("frameref-cat-frames", c.name);
+    }
+
+    // ... and its circle, which always stays visible and works as an on/off button.
+    const hub = await groupOf(() =>
+      addCircle(map, L.hub.x, L.hub.y, L.hub.r, "All frames", plural(m.all.length), "#8794ff", true)
+    );
+    hub.name = "All frames";
+    hub.setPluginData("frameref-cat-all", "1");
+    for (let i = 0; i < L.cats.length; i++) {
+      const c = L.cats[i];
+      const hex = CAT_COLORS[i % CAT_COLORS.length];
+      const g = await groupOf(() => addCircle(map, c.x, c.y, c.r, c.name, plural(groups[i].items.length), hex, true));
+      g.name = "Category: " + c.name;
+      g.setPluginData("frameref-cat-button", c.name);
+      g.setPluginData("frameref-color", hex);
     }
     map.children.forEach((n) => n.setPluginData("frameref-gen", "1"));
+    setShown(map, groups.map((g) => g.name).filter((n) => hiddenBefore.indexOf(n) === -1));
   } catch (err) {
     map.remove();
     throw err;
@@ -628,6 +653,152 @@ async function buildCanvasMap(incoming, force) {
   } catch (e) {}
 
   return Object.assign({ frames: m.all.length, categories: groups.length, node: map, rebuilt: true }, stats);
+}
+
+// ---- Category filter ----
+
+const OFF_FILL = "#1f2026";
+
+function findMap() {
+  return (
+    figma.currentPage.children.find((n) => n.type === "FRAME" && n.getPluginData("frameref-canvas") === "1") || null
+  );
+}
+
+function catNodes(map, kind) {
+  return map.children.filter((n) => !!n.getPluginData("frameref-" + kind));
+}
+
+// [{ name, color, on, count }] in map order.
+function categoryState(map) {
+  const frames = catNodes(map, "cat-frames");
+  return catNodes(map, "cat-button").map((b) => {
+    const name = b.getPluginData("frameref-cat-button");
+    const f = frames.find((x) => x.getPluginData("frameref-cat-frames") === name);
+    return {
+      name: name,
+      color: b.getPluginData("frameref-color"),
+      on: !!f && f.visible !== false,
+      count: f ? f.findAll((n) => !!n.getPluginData("frameref-item")).length : 0
+    };
+  });
+}
+
+// Shows the frames of the named categories, hides the rest; circles stay, filled when on.
+function setShown(map, names) {
+  const on = new Set(names);
+  catNodes(map, "cat-frames").forEach((f) => {
+    f.visible = on.has(f.getPluginData("frameref-cat-frames"));
+  });
+  catNodes(map, "cat-button").forEach((b) => {
+    const isOn = on.has(b.getPluginData("frameref-cat-button"));
+    const e = b.children.find((c) => c.type === "ELLIPSE");
+    if (e) e.fills = [{ type: "SOLID", color: hexToRgb(isOn ? b.getPluginData("frameref-color") : OFF_FILL) }];
+  });
+}
+
+let filterOpen = false;
+
+function postState(map) {
+  if (filterOpen) figma.ui.postMessage({ type: "state", cats: categoryState(map) });
+}
+
+// Clicking a category circle on the canvas switches it on or off; the "All frames" circle shows everything.
+function onSelectionChange() {
+  const map = findMap();
+  if (!map) return;
+  const hits = [];
+  let all = false;
+  figma.currentPage.selection.forEach((n) => {
+    for (let p = n; p && p !== map; p = p.parent) {
+      if (p.getPluginData("frameref-cat-all")) {
+        all = true;
+        return;
+      }
+      const name = p.getPluginData("frameref-cat-button");
+      if (name) {
+        hits.push(name);
+        return;
+      }
+    }
+  });
+  if (!hits.length && !all) return;
+  const state = categoryState(map);
+  const on = new Set(state.filter((s) => s.on).map((s) => s.name));
+  if (all) state.forEach((s) => on.add(s.name));
+  hits.forEach((h) => (on.has(h) ? on.delete(h) : on.add(h)));
+  setShown(map, Array.from(on));
+  figma.currentPage.selection = [];
+  postState(map);
+}
+
+function filterPanelHtml() {
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+  body{margin:0;padding:12px;font:13px Inter,Arial,sans-serif;background:#1e1e1e;color:#fff}
+  p{margin:0 0 10px;color:#aaa;font-size:12px;line-height:1.4}
+  .top{display:flex;gap:6px;margin-bottom:10px}
+  button{font:inherit;cursor:pointer;border-radius:8px}
+  .top button{flex:1;padding:6px;background:#2c2c2c;color:#fff;border:1px solid #444}
+  .cat{display:flex;align-items:center;gap:8px;width:100%;margin-bottom:6px;padding:8px 10px;
+    background:#2c2c2c;color:#ccc;border:1px solid #444;text-align:left}
+  .cat .dot{width:12px;height:12px;border-radius:50%;border:2px solid var(--c);flex:none}
+  .cat.on{color:#fff;border-color:var(--c)}
+  .cat.on .dot{background:var(--c)}
+  .cat .n{margin-left:auto;color:#888}
+</style></head><body>
+<p>Click categories to show or hide their frames. Pick as many as you like. Clicking a circle on the map works too.</p>
+<div class="top"><button id="all">All</button><button id="none">None</button></div>
+<div id="list"></div>
+<script>
+  const send = (m) => parent.postMessage({ pluginMessage: m }, "*");
+  document.getElementById("all").onclick = () => send({ type: "all" });
+  document.getElementById("none").onclick = () => send({ type: "none" });
+  onmessage = (e) => {
+    const m = e.data.pluginMessage;
+    if (!m || m.type !== "state") return;
+    const list = document.getElementById("list");
+    list.innerHTML = "";
+    m.cats.forEach((c) => {
+      const b = document.createElement("button");
+      b.className = "cat" + (c.on ? " on" : "");
+      b.style.setProperty("--c", c.color);
+      b.setAttribute("aria-pressed", c.on);
+      const dot = document.createElement("span"); dot.className = "dot";
+      const name = document.createElement("span"); name.textContent = c.name;
+      const n = document.createElement("span"); n.className = "n"; n.textContent = c.count;
+      b.append(dot, name, n);
+      b.onclick = () => send({ type: "toggle", name: c.name });
+      list.appendChild(b);
+    });
+  };
+</script></body></html>`;
+}
+
+function filterMessage(msg) {
+  const map = findMap();
+  if (!map) return;
+  const state = categoryState(map);
+  let on = state.filter((s) => s.on).map((s) => s.name);
+  if (msg.type === "all") on = state.map((s) => s.name);
+  else if (msg.type === "none") on = [];
+  else if (msg.type === "toggle") {
+    on = on.indexOf(msg.name) === -1 ? on.concat([msg.name]) : on.filter((n) => n !== msg.name);
+  }
+  setShown(map, on);
+  postState(map);
+}
+
+function runFilter() {
+  const map = findMap();
+  if (!map || !catNodes(map, "cat-button").length) {
+    figma.closePlugin("No filterable FrameRef map on this page. Run Rebuild map first.");
+    return;
+  }
+  filterOpen = true;
+  figma.showUI(filterPanelHtml(), { width: 300, height: 480, title: "Filter map" });
+  figma.ui.onmessage = filterMessage;
+  figma.on("selectionchange", onSelectionChange);
+  postState(map);
 }
 
 function summary(r) {
@@ -700,6 +871,8 @@ if (typeof figma !== "undefined") {
     makeLinksClickable();
   } else if (figma.command === "map" || figma.command === "test") {
     runMapCommand();
+  } else if (figma.command === "filter") {
+    runFilter();
   } else if (figma.command === "fit") {
     figma.closePlugin("Fit sections was removed. Frames now go straight into the map. Use Rebuild map.");
   } else {

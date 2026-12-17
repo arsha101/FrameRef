@@ -12,6 +12,7 @@
   "menu": [
     { "name": "Import frames", "command": "import" },
     { "name": "Rebuild map", "command": "map" },
+    { "name": "Filter map", "command": "filter" },
     { "name": "Make links clickable", "command": "links" }
   ]
 }

@@ -23,6 +23,7 @@ function makeFigma() {
       this.height = 100;
       this.data = {};
       this.links = [];
+      this.visible = true;
     }
     resize(w, h) { this.width = w; this.height = h; }
     appendChild(c) {
@@ -49,8 +50,15 @@ function makeFigma() {
   }
   const page = new Node("PAGE");
   page.setFlowStartingPointsAsync = async (v) => { flows.push(v); };
+  page.selection = [];
   let hash = 0;
   const figma = {
+    group: (nodes, parent) => {
+      const g = new Node("GROUP");
+      parent.appendChild(g);
+      nodes.forEach((n) => g.appendChild(n));
+      return g;
+    },
     currentPage: page,
     viewport: { center: { x: 0, y: 0 } },
     loadFontAsync: async () => {},
@@ -274,6 +282,74 @@ test("colors are equal boxes with hex and % under each", async () => {
     assert.ok(hex && hex.x === b.x && hex.y > b.y, "hex under box " + i);
     assert.ok(pct && pct.x === b.x && pct.y > hex.y, "% under hex " + i);
   });
+});
+
+const catGroup = (map, kind, name) =>
+  map.children.find((n) => n.getPluginData("frameref-" + kind) === name);
+
+test("each category has a button group and a frames group", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1), item(2), item(3)], false);
+  const map = maps(e.page)[0];
+  ["Bar chart", "Heading / Chapter cards"].forEach((name) => {
+    assert.ok(catGroup(map, "cat-button", name), "button " + name);
+    const frames = catGroup(map, "cat-frames", name);
+    assert.ok(frames, "frames " + name);
+    assert.ok(frames.findAll((n) => !!n.getPluginData("frameref-item")).length > 0);
+  });
+});
+
+test("showing some categories hides the others' frames but keeps every circle", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1), item(2), item(4)], false);
+  const map = maps(e.page)[0];
+  e.ctx.setShown(map, ["Bar chart"]);
+  assert.strictEqual(catGroup(map, "cat-frames", "Bar chart").visible, true);
+  assert.strictEqual(catGroup(map, "cat-frames", "Heading / Chapter cards").visible, false);
+  assert.strictEqual(catGroup(map, "cat-button", "Heading / Chapter cards").visible, true);
+  const state = e.ctx.categoryState(map);
+  assert.deepStrictEqual(
+    state.map((s) => s.name + ":" + s.on + ":" + s.count).join(","),
+    "Heading / Chapter cards:false:2,Bar chart:true:1"
+  );
+});
+
+test("clicking a circle toggles its category and clears the selection", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1), item(2)], false);
+  const map = maps(e.page)[0];
+  e.ctx.setShown(map, []);
+  const circle = catGroup(map, "cat-button", "Bar chart").children[0];
+  e.page.selection = [circle];
+  e.ctx.onSelectionChange();
+  assert.strictEqual(catGroup(map, "cat-frames", "Bar chart").visible, true);
+  assert.strictEqual(e.page.selection.length, 0);
+  e.page.selection = [catGroup(map, "cat-button", "Heading / Chapter cards")];
+  e.ctx.onSelectionChange();
+  assert.strictEqual(catGroup(map, "cat-frames", "Heading / Chapter cards").visible, true, "two at once");
+  e.page.selection = [circle];
+  e.ctx.onSelectionChange();
+  assert.strictEqual(catGroup(map, "cat-frames", "Bar chart").visible, false, "toggled off again");
+});
+
+test("selecting a frame card does not toggle anything", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1)], false);
+  const map = maps(e.page)[0];
+  e.page.selection = [cards(map)[0]];
+  e.ctx.onSelectionChange();
+  assert.strictEqual(catGroup(map, "cat-frames", "Bar chart").visible, true);
+  assert.strictEqual(e.page.selection.length, 1);
+});
+
+test("rebuilding keeps hidden categories hidden", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1), item(2)], false);
+  e.ctx.setShown(maps(e.page)[0], ["Bar chart"]);
+  await e.ctx.buildCanvasMap([item(3)], false);
+  const map = maps(e.page)[0];
+  assert.strictEqual(catGroup(map, "cat-frames", "Heading / Chapter cards").visible, false);
+  assert.strictEqual(catGroup(map, "cat-frames", "Bar chart").visible, true);
 });
 
 test("a big library builds without overlap errors", async () => {
