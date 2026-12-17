@@ -84,7 +84,6 @@
         .sort((a, b) =>
           rank(a.f) - rank(b.f) ||
           textKey(a.f.creator).localeCompare(textKey(b.f.creator)) ||
-          textKey(a.f.technique).localeCompare(textKey(b.f.technique)) ||
           a.i - b.i)
         .map((x) => x.f);
     }
@@ -355,7 +354,6 @@
             category: catName(f),
             field: fieldName(f),
             creator: (f.creator || "").trim(),
-            technique: (f.technique || "").trim(),
             categoryCount: categoryCounts[catName(f)],
             bytes: toBytes(f.image)
           }

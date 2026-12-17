@@ -448,7 +448,6 @@ function saveFrame() {
           creator: getChannel(),
           field: "Editing",
           category: "",
-          technique: "",
           link: "https://youtu.be/" + videoId + "?t=" + seconds,
           savedAt: savedAt,
           note: "",

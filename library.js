@@ -339,8 +339,7 @@ function exportFrames(pick) {
       note: f.note || "",
       category: f.category || "",
       field: fieldOf(f),
-      creator: "",
-      technique: "",
+      creator: f.creator || "",
       palette: f.palette || [],
       shares: f.shares || [],
       savedAt: f.savedAt,
@@ -451,7 +450,6 @@ document.getElementById("import-file").addEventListener("change", (e) => {
             category: it.category || "",
             field: it.field || "Editing",
             creator: it.creator || "",
-            technique: it.technique || "",
             palette: it.palette || [],
             shares: it.shares || [],
             exported: true
