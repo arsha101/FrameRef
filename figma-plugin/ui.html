@@ -312,6 +312,26 @@
       return bytes;
     }
 
+    // The plugin asks this page to shrink images (it has no canvas of its own).
+    window.addEventListener("message", async (event) => {
+      const m = event.data.pluginMessage;
+      if (!m || m.type !== "shrink") return;
+      try {
+        const bitmap = await createImageBitmap(new Blob([m.bytes]));
+        const canvas = document.createElement("canvas");
+        canvas.width = m.width;
+        canvas.height = m.height;
+        const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(bitmap, 0, 0, m.width, m.height);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        parent.postMessage({ pluginMessage: { type: "shrunk", id: m.id, bytes: bytes } }, "*");
+      } catch (err) {
+        parent.postMessage({ pluginMessage: { type: "shrunk", id: m.id, error: String(err) } }, "*");
+      }
+    });
+
     function waitForAck() {
       return new Promise((resolve) => {
         const handler = (event) => {

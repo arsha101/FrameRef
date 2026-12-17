@@ -53,6 +53,8 @@ function makeFigma() {
   page.selection = [];
   let hash = 0;
   const figma = {
+    notices: [],
+    notify(msg) { this.notices.push(msg); },
     group: (nodes, parent) => {
       const g = new Node("GROUP");
       parent.appendChild(g);
@@ -68,7 +70,17 @@ function makeFigma() {
     createVector: () => new Node("VECTOR"),
     createText: () => new Node("TEXT"),
     createSection: () => new Node("SECTION"),
-    createImage: () => ({ hash: "h" + ++hash, getSizeAsync: async () => ({ width: 1920, height: 1080 }) })
+    images: {},
+    // Fake image bytes are { width, height } objects.
+    createImage(bytes) {
+      const size = bytes && bytes.width ? bytes : { width: 1920, height: 1080 };
+      const img = { hash: "h" + ++hash, getSizeAsync: async () => size, getBytesAsync: async () => size };
+      this.images[img.hash] = img;
+      return img;
+    },
+    getImageByHash(h) {
+      return this.images[h] || null;
+    }
   };
   return { figma: figma, page: page, flows: flows, Node: Node };
 }
@@ -350,6 +362,43 @@ test("rebuilding keeps hidden categories hidden", async () => {
   const map = maps(e.page)[0];
   assert.strictEqual(catGroup(map, "cat-frames", "Heading / Chapter cards").visible, false);
   assert.strictEqual(catGroup(map, "cat-frames", "Bar chart").visible, true);
+});
+
+test("shrinkSize keeps aspect and caps width at 640", () => {
+  const e = load();
+  assert.strictEqual(JSON.stringify(e.ctx.shrinkSize(1920, 1080)), JSON.stringify({ width: 640, height: 360 }));
+  assert.strictEqual(e.ctx.shrinkSize(500, 300), null, "small images are left alone");
+});
+
+function bigImageItem(e, i) {
+  const img = e.figma.createImage({ width: 1920, height: 1080 });
+  return item(i, { hash: img.hash });
+}
+
+test("rebuild swaps full-size images for small ones, once", async () => {
+  const e = load();
+  let calls = 0;
+  const resizer = async (bytes, size) => {
+    calls++;
+    assert.strictEqual(size.width, 640);
+    return { width: size.width, height: size.height };
+  };
+  const it = bigImageItem(e, 1);
+  await e.ctx.buildCanvasMap([it], false, resizer);
+  const stored = JSON.parse(cards(maps(e.page)[0])[0].getPluginData("frameref-item"));
+  assert.notStrictEqual(stored.hash, it.hash);
+  assert.strictEqual(stored.small, true);
+  assert.strictEqual(calls, 1);
+  await e.ctx.buildCanvasMap([], true, resizer);
+  assert.strictEqual(calls, 1, "already small, not shrunk again");
+});
+
+test("a failed shrink keeps the original image", async () => {
+  const e = load();
+  const it = bigImageItem(e, 1);
+  await e.ctx.buildCanvasMap([it], false, async () => { throw new Error("canvas failed"); });
+  const stored = JSON.parse(cards(maps(e.page)[0])[0].getPluginData("frameref-item"));
+  assert.strictEqual(stored.hash, it.hash);
 });
 
 test("a big library builds without overlap errors", async () => {

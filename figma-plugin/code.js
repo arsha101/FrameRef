@@ -274,8 +274,41 @@ function normalizeItem(it) {
     palette: palette,
     shares: sum > 0 ? shares.map((v) => v / sum) : shares,
     hash: it.hash,
+    small: it.small === true,
     aspect: it.aspect > 0 ? it.aspect : 9 / 16
   };
+}
+
+// Cards show images ~320 px wide; storing them at 640 keeps them sharp and makes Figma much faster
+// to show a category again.
+const IMAGE_MAX_W = 640;
+
+function shrinkSize(w, h) {
+  if (!(w > IMAGE_MAX_W)) return null;
+  return { width: IMAGE_MAX_W, height: Math.max(1, Math.round((h * IMAGE_MAX_W) / w)) };
+}
+
+// resizer(bytes, { width, height }) -> Promise<bytes>, done by the plugin's (hidden) UI with a canvas.
+// Returns how many images were replaced. A failed shrink keeps the original image.
+async function shrinkImages(items, resizer) {
+  if (!resizer) return 0;
+  let changed = 0;
+  for (const it of items) {
+    if (it.small) continue;
+    try {
+      const img = figma.getImageByHash(it.hash);
+      if (!img) continue;
+      const size = await img.getSizeAsync();
+      const target = shrinkSize(size.width, size.height);
+      if (target) {
+        const out = await resizer(await img.getBytesAsync(), target);
+        it.hash = figma.createImage(out).hash;
+        changed++;
+      }
+      it.small = true;
+    } catch (e) {}
+  }
+  return changed;
 }
 
 // Frames from the old row layout (one section per category).
@@ -544,7 +577,7 @@ function mapOrigin(existing, legacySections) {
   return { x: Math.round(figma.viewport.center.x), y: Math.round(figma.viewport.center.y) };
 }
 
-async function buildCanvasMap(incoming, force) {
+async function buildCanvasMap(incoming, force, resizer) {
   await figma.loadFontAsync({ family: "Inter", style: "Regular" });
 
   const existing = collectExisting();
@@ -553,8 +586,9 @@ async function buildCanvasMap(incoming, force) {
   const stats = { added: m.added, skipped: m.skipped, updated: m.updated, absorbed: m.absorbed, artSkipped: m.artSkipped };
 
   if (!m.all.length) return Object.assign({ frames: 0, categories: 0, node: null, rebuilt: false }, stats);
+  const shrunk = await shrinkImages(m.all, resizer);
   const needed =
-    force || m.added > 0 || m.updated > 0 || m.absorbed > 0 ||
+    force || m.added > 0 || m.updated > 0 || m.absorbed > 0 || shrunk > 0 ||
     existing.oldScreens.length > 0 || existing.mapFrames.length === 0;
   if (!needed) return Object.assign({ frames: m.all.length, categories: 0, node: null, rebuilt: false }, stats);
 
@@ -816,9 +850,36 @@ function doneMessage(r) {
     (r.categories === 1 ? " category." : " categories.");
 }
 
+// Asks the plugin UI (which has a canvas) to resize image bytes.
+const shrinkWaiters = {};
+let shrinkSeq = 0;
+
+function uiResizer(bytes, size) {
+  return new Promise((resolve, reject) => {
+    const id = ++shrinkSeq;
+    shrinkWaiters[id] = { resolve: resolve, reject: reject };
+    figma.ui.postMessage({ type: "shrink", id: id, bytes: bytes, width: size.width, height: size.height });
+    setTimeout(() => {
+      if (!shrinkWaiters[id]) return;
+      delete shrinkWaiters[id];
+      reject(new Error("shrink timed out"));
+    }, 20000);
+  });
+}
+
+function onShrunk(msg) {
+  const w = shrinkWaiters[msg.id];
+  if (!w) return;
+  delete shrinkWaiters[msg.id];
+  if (msg.bytes) w.resolve(msg.bytes);
+  else w.reject(new Error(msg.error || "shrink failed"));
+}
+
 async function runMapCommand() {
   try {
-    const r = await buildCanvasMap([], true);
+    figma.showUI(__html__, { visible: false });
+    figma.ui.onmessage = handleMessage;
+    const r = await buildCanvasMap([], true, uiResizer);
     if (!r.rebuilt) {
       figma.closePlugin("Nothing to build yet. Import frames first.");
       return;
@@ -831,7 +892,9 @@ async function runMapCommand() {
 }
 
 async function handleMessage(msg) {
-  if (msg.type === "frame") {
+  if (msg.type === "shrunk") {
+    onShrunk(msg);
+  } else if (msg.type === "frame") {
     try {
       if (msg.index === 0) pending.length = 0;
       const image = figma.createImage(msg.bytes);
@@ -853,7 +916,7 @@ async function handleMessage(msg) {
     figma.ui.postMessage({ type: "ack" });
   } else if (msg.type === "finish") {
     try {
-      const r = await buildCanvasMap(pending, false);
+      const r = await buildCanvasMap(pending, false, uiResizer);
       if (r.rebuilt) {
         figma.viewport.scrollAndZoomIntoView([r.node]);
         figma.closePlugin(doneMessage(r));
