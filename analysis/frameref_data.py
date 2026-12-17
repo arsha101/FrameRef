@@ -53,10 +53,25 @@ def load_export(path) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
-def decode_image(data_url: str) -> Image.Image:
-    """Decode a data URL (as stored by the extension) into an RGB PIL image."""
+def decode_image(data_url: str, max_side: int | None = None) -> Image.Image:
+    """Decode a data URL (as stored by the extension) into an RGB PIL image.
+    With max_side, shrink so the longer side is at most that many pixels (saves memory)."""
     b64 = data_url.split(",", 1)[1]
-    return Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+    img = Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+    if max_side:
+        img.thumbnail((max_side, max_side))
+    return img
+
+
+def pick_export(folder):
+    """The newest FrameRef export in folder; the made-up sample only when there is no real one."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return None
+    exports = list(folder.glob("*.json"))
+    real = [p for p in exports if p.name != "sample_export.json"]
+    pool = real or exports
+    return max(pool, key=lambda p: p.stat().st_mtime) if pool else None
 
 
 # ---- Baseline features ----
@@ -134,15 +149,23 @@ def cosine_neighbors(X, k: int) -> np.ndarray:
     return np.argsort(-sim, axis=1, kind="stable")[:, :k]
 
 
+UNSCORED = "Uncategorized"
+
+
+def _scorable(lab, count) -> bool:
+    return lab != UNSCORED and count[lab] >= 2
+
+
 def precision_at_k(neighbors, labels, k: int):
     """Mean share of each item's k nearest neighbours that have its label.
-    Items whose label occurs only once are skipped. Returns (score, items used)."""
+    Skipped: items whose label occurs only once, and Uncategorized items (no real label to match).
+    Returns (score, items used)."""
     labels = np.asarray(labels)
     values, counts = np.unique(labels, return_counts=True)
     count = dict(zip(values, counts))
     scores = []
     for i, lab in enumerate(labels):
-        if count[lab] < 2:
+        if not _scorable(lab, count):
             continue
         nb = neighbors[i][:k]
         if len(nb) == 0:
@@ -171,5 +194,29 @@ def chance_precision(labels) -> float:
     n = len(labels)
     values, counts = np.unique(labels, return_counts=True)
     count = dict(zip(values, counts))
-    used = [(count[lab] - 1) / (n - 1) for lab in labels if count[lab] >= 2]
+    used = [(count[lab] - 1) / (n - 1) for lab in labels if _scorable(lab, count)]
     return float(np.mean(used)) if used else math.nan
+
+
+def method_verdict(baseline: float, clip: float, chance: float, margin: float = 0.05) -> str:
+    """One honest sentence comparing the two precision scores.
+    A gap smaller than margin is reported as no clear difference, never as a win."""
+    if math.isnan(baseline) or math.isnan(clip):
+        return ("There are not enough categorised frames to score the methods yet "
+                "(each category needs at least 2 frames).")
+    gap = clip - baseline
+    if abs(gap) < margin:
+        verdict = f"no clear difference between the methods (CLIP {clip:.2f}, baseline {baseline:.2f})."
+    else:
+        better, worse = ("CLIP", "Baseline") if gap > 0 else ("Baseline", "CLIP")
+        verdict = (f"{better} finds same-category matches more often "
+                   f"(CLIP {clip:.2f}, baseline {baseline:.2f}).")
+    weak = [name for name, v in (("CLIP", clip), ("Baseline", baseline)) if v <= chance + 1e-9]
+    if weak:
+        verdict += f" {' and '.join(weak)} did no better than chance ({chance:.2f})."
+    return verdict[0].upper() + verdict[1:]
+
+
+def tsne_perplexity(n: int) -> float:
+    """A t-SNE perplexity that is always below the number of frames (t-SNE requires it)."""
+    return float(min(30, max(1, (n - 1) // 3), n - 1)) if n > 1 else 1.0

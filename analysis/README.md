@@ -17,7 +17,7 @@ The first time, this downloads about 2 GB of libraries. The CLIP model (about 60
 
 ## Run
 
-1. In the FrameRef library (browser), click **Export all**. Put the `.json` file in `analysis/data/`.
+1. In the FrameRef library (browser), click **Export all**. Put the `.json` file in `analysis/data/`. If there are several, the newest is used.
 2. Optional, to fill in video lengths for frames saved before lengths were recorded:
    ```
    uv run python fetch_durations.py data/<your export>.json

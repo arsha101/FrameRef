@@ -108,3 +108,73 @@ def test_position_in_video():
     assert math.isnan(fd.position_in_video(30, float("nan")))
     assert math.isnan(fd.position_in_video(30, 0))
     assert fd.position_in_video(200, 120) == 1.0
+
+
+# ---- Final review fixes ----
+import os
+import time
+
+
+def test_uncategorized_is_not_scored():
+    labels = ["Uncategorized", "Uncategorized", "a", "a"]
+    nb = np.array([[1], [0], [0], [1]])  # the two a's both point at uncategorized frames
+    assert fd.precision_at_k(nb, labels, 1) == (0.0, 2)
+    assert abs(fd.chance_precision(labels) - 1 / 3) < 1e-9
+
+
+def test_only_uncategorized_gives_no_score():
+    labels = ["Uncategorized"] * 3
+    score, used = fd.precision_at_k(np.array([[1], [0], [0]]), labels, 1)
+    assert math.isnan(score) and used == 0
+    assert math.isnan(fd.chance_precision(labels))
+
+
+def test_verdict_tie_is_not_a_win():
+    v = fd.method_verdict(baseline=0.41, clip=0.40, chance=0.2)
+    assert "no clear difference" in v.lower()
+
+
+def test_verdict_clear_win():
+    v = fd.method_verdict(baseline=0.40, clip=0.70, chance=0.2)
+    assert v.startswith("CLIP")
+
+
+def test_verdict_both_at_chance():
+    v = fd.method_verdict(baseline=0.21, clip=0.45, chance=0.25)
+    assert "chance" in v and "Baseline" in v
+
+
+def test_verdict_nothing_to_score():
+    v = fd.method_verdict(baseline=float("nan"), clip=float("nan"), chance=float("nan"))
+    assert "not enough" in v
+
+
+def test_tsne_perplexity_always_below_n():
+    for n in range(2, 200):
+        p = fd.tsne_perplexity(n)
+        assert 0 < p < n
+    assert fd.tsne_perplexity(1000) == 30
+
+
+def test_newest_export_is_picked(tmp_path):
+    old = tmp_path / "frameref-export-2026-12-01.json"
+    new = tmp_path / "frameref-export-2026-12-17.json"
+    sample = tmp_path / "sample_export.json"
+    for p in (new, old, sample):
+        p.write_text("[]")
+    t = time.time()
+    os.utime(old, (t - 100, t - 100))
+    os.utime(new, (t, t))
+    os.utime(sample, (t + 100, t + 100))
+    assert fd.pick_export(tmp_path) == new
+
+
+def test_sample_used_when_no_real_export(tmp_path):
+    (tmp_path / "sample_export.json").write_text("[]")
+    assert fd.pick_export(tmp_path).name == "sample_export.json"
+    assert fd.pick_export(tmp_path / "missing") is None
+
+
+def test_decode_image_can_shrink():
+    img = fd.decode_image(png_data_url(1920, 1080), max_side=256)
+    assert img.size == (256, 144)
