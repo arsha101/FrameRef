@@ -1,0 +1,187 @@
+// Runs buildCanvasMap against a small fake of the Figma API.
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const SRC = fs.readFileSync(path.join(__dirname, "..", "code.js"), "utf8");
+
+function makeFigma() {
+  let nextId = 1;
+  const flows = [];
+  class Node {
+    constructor(type) {
+      this.id = String(nextId++);
+      this.type = type;
+      this.name = "";
+      this.children = [];
+      this.parent = null;
+      this.x = 0;
+      this.y = 0;
+      this.width = 100;
+      this.height = 100;
+      this.data = {};
+      this.links = [];
+    }
+    resize(w, h) { this.width = w; this.height = h; }
+    appendChild(c) {
+      if (c.parent) c.parent.children.splice(c.parent.children.indexOf(c), 1);
+      c.parent = this;
+      this.children.push(c);
+    }
+    remove() {
+      if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      this.parent = null;
+      this.removed = true;
+    }
+    setPluginData(k, v) { this.data[k] = v; }
+    getPluginData(k) { return this.data[k] || ""; }
+    findAll(fn) {
+      const out = [];
+      const walk = (n) => n.children.forEach((c) => { if (fn(c)) out.push(c); walk(c); });
+      walk(this);
+      return out;
+    }
+    set characters(v) { this._chars = v; this.height = (this.fontSize || 12) + 4; }
+    get characters() { return this._chars; }
+    setRangeHyperlink(s, e, v) { this.links.push({ s: s, e: e, v: v }); }
+  }
+  const page = new Node("PAGE");
+  page.setFlowStartingPointsAsync = async (v) => { flows.push(v); };
+  let hash = 0;
+  const figma = {
+    currentPage: page,
+    viewport: { center: { x: 0, y: 0 } },
+    loadFontAsync: async () => {},
+    createFrame: () => new Node("FRAME"),
+    createEllipse: () => new Node("ELLIPSE"),
+    createRectangle: () => new Node("RECTANGLE"),
+    createVector: () => new Node("VECTOR"),
+    createText: () => new Node("TEXT"),
+    createSection: () => new Node("SECTION"),
+    createImage: () => ({ hash: "h" + ++hash, getSizeAsync: async () => ({ width: 1920, height: 1080 }) })
+  };
+  return { figma: figma, page: page, flows: flows, Node: Node };
+}
+
+function load() {
+  const env = makeFigma();
+  const ctx = { console: console };
+  vm.runInNewContext(SRC, ctx);
+  ctx.figma = env.figma;
+  return Object.assign(env, { ctx: ctx });
+}
+
+function item(i, extra) {
+  return Object.assign({
+    category: i % 2 ? "Bar chart" : "Heading / Chapter cards",
+    title: "Video " + i,
+    creator: "Channel " + i,
+    link: "https://www.youtube.com/watch?v=vid" + i + "&t=" + (60 + i) + "s",
+    note: "",
+    palette: ["#112233", "#445566"],
+    shares: [0.7, 0.3],
+    hash: "hash" + i,
+    aspect: 9 / 16
+  }, extra || {});
+}
+
+const maps = (page) => page.children.filter((n) => n.getPluginData("frameref-canvas") === "1");
+const cards = (map) => map.findAll((n) => !!n.getPluginData("frameref-item"));
+
+test("draws one map frame with a card per frame", async () => {
+  const e = load();
+  const r = await e.ctx.buildCanvasMap([item(1), item(2), item(3)], false);
+  assert.strictEqual(r.rebuilt, true);
+  assert.strictEqual(r.frames, 3);
+  assert.strictEqual(r.categories, 2);
+  assert.strictEqual(maps(e.page).length, 1);
+  assert.strictEqual(cards(maps(e.page)[0]).length, 3);
+});
+
+test("card links open the video at that second", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(5)], false);
+  const card = cards(maps(e.page)[0])[0];
+  const link = card.children.find((c) => c.type === "TEXT" && c.links.length);
+  assert.strictEqual(link.characters, "Open at 1:05 ↗");
+  assert.strictEqual(link.links[0].v.value, "https://www.youtube.com/watch?v=vid5&t=65s");
+  assert.match(card.name, /Video 5 · Channel 5 · Bar chart/);
+});
+
+test("importing the same frames again adds nothing", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1), item(2)], false);
+  const r = await e.ctx.buildCanvasMap([item(1), item(2)], false);
+  assert.strictEqual(r.rebuilt, false);
+  assert.strictEqual(r.skipped, 2);
+  assert.strictEqual(cards(maps(e.page)[0]).length, 2);
+});
+
+test("new frames join the existing map in place", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1)], false);
+  maps(e.page)[0].x = 5000;
+  const r = await e.ctx.buildCanvasMap([item(1), item(2)], false);
+  assert.strictEqual(r.added, 1);
+  assert.strictEqual(maps(e.page).length, 1);
+  assert.strictEqual(maps(e.page)[0].x, 5000);
+  assert.strictEqual(cards(maps(e.page)[0]).length, 2);
+});
+
+test("same moment in youtu.be form counts as a duplicate", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1)], false);
+  const r = await e.ctx.buildCanvasMap([item(1, { link: "https://youtu.be/vid1?t=61", hash: "other" })], false);
+  assert.strictEqual(r.skipped, 1);
+});
+
+test("frames without palette or link still render", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1, { palette: [], shares: [], link: "", creator: "" })], false);
+  assert.strictEqual(cards(maps(e.page)[0]).length, 1);
+});
+
+test("old click-map screens and old sections move into the map", async () => {
+  const e = load();
+  const { Node, page } = e;
+  const screen = new Node("FRAME");
+  screen.name = "Frame / Old";
+  screen.setPluginData("frameref-map", "1");
+  screen.setPluginData("frameref-item", JSON.stringify(item(7)));
+  page.appendChild(screen);
+  const home = new Node("FRAME");
+  home.name = "Map / Home";
+  home.setPluginData("frameref-map", "1");
+  home.x = 1234;
+  page.appendChild(home);
+
+  const section = new Node("SECTION");
+  section.name = "Bar chart (1)";
+  page.appendChild(section);
+  const old = new Node("FRAME");
+  old.name = "Legacy video";
+  const img = new Node("RECTANGLE");
+  img.fills = [{ type: "IMAGE", imageHash: "legacyhash" }];
+  old.appendChild(img);
+  section.appendChild(old);
+  const mine = new Node("TEXT");
+  mine.characters = "my own note";
+  section.appendChild(mine);
+
+  const r = await e.ctx.buildCanvasMap([], true);
+  assert.strictEqual(r.frames, 2);
+  assert.ok(screen.removed && home.removed && old.removed);
+  assert.ok(!section.removed, "section with the user's own content stays");
+  assert.strictEqual(maps(page)[0].x, 1234);
+  assert.strictEqual(e.flows[0].length, 0);
+});
+
+test("a big library builds without overlap errors", async () => {
+  const e = load();
+  const many = Array.from({ length: 300 }, (_, i) => item(i, { category: ["A", "B", "C"][i % 3] }));
+  const r = await e.ctx.buildCanvasMap(many, false);
+  assert.strictEqual(r.frames, 300);
+  assert.strictEqual(cards(maps(e.page)[0]).length, 300);
+});

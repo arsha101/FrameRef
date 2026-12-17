@@ -41,20 +41,6 @@ const CATEGORY_ORDER = [
   "Other"
 ];
 
-const SCREEN_W = 1920;
-const MIN_SCREEN_H = 1080;
-const SCREEN_GAP = 240;
-const MAP_COLS = 4;
-const TOP = 150;
-const NODE_H = 56;
-const NODE_GAP = 14;
-const ROOT_X = 80;
-const ROOT_W = 220;
-const CAT_X = 420;
-const CAT_W = 400;
-const FRAMES_X = 980;
-const FRAMES_W = 860;
-const STRIP_H = 8;
 const WHITE = { r: 1, g: 1, b: 1 };
 const GREY = { r: 0.65, g: 0.65, b: 0.7 };
 
@@ -229,54 +215,6 @@ function addText(parent, str, size, color, x, y, w) {
   return t;
 }
 
-function navReaction(id) {
-  return {
-    actions: [{ type: "NODE", destinationId: id, navigation: "NAVIGATE", transition: null, resetVideoPosition: false }],
-    trigger: { type: "ON_CLICK" }
-  };
-}
-
-function urlReaction(url) {
-  return { actions: [{ type: "URL", url: url }], trigger: { type: "ON_CLICK" } };
-}
-
-async function addMapNode(parent, x, y, w, title, sub, selected, destId) {
-  const f = figma.createFrame();
-  f.name = title;
-  f.resize(w, NODE_H);
-  f.cornerRadius = 10;
-  f.fills = [{ type: "SOLID", color: hexToRgb(selected ? "#2d3270" : "#25262b") }];
-  f.strokes = [{ type: "SOLID", color: hexToRgb(selected ? "#8794ff" : "#3d3f4a") }];
-  f.strokeWeight = selected ? 2 : 1;
-  f.clipsContent = false;
-  addText(f, shorten(title, 34), 16, WHITE, 16, 10, w - 32);
-  addText(f, sub, 12, GREY, 16, 33, w - 32);
-  parent.appendChild(f);
-  f.x = x;
-  f.y = y;
-  if (destId) await f.setReactionsAsync([navReaction(destId)]);
-  return f;
-}
-
-async function addButton(parent, x, y, w, label, reaction) {
-  const f = figma.createFrame();
-  f.name = "Button: " + label;
-  f.resize(w, 52);
-  f.cornerRadius = 10;
-  f.fills = [{ type: "SOLID", color: hexToRgb("#2d3270") }];
-  f.strokes = [{ type: "SOLID", color: hexToRgb("#8794ff") }];
-  f.strokeWeight = 1.5;
-  f.clipsContent = false;
-  addText(f, label, 16, WHITE, 18, 15);
-  parent.appendChild(f);
-  f.x = x;
-  f.y = y;
-  try {
-    await f.setReactionsAsync([reaction]);
-  } catch (e) {}
-  return f;
-}
-
 function addStrip(parent, x, y, w, palette, shares, h) {
   let sx = 0;
   palette.forEach((hex, i) => {
@@ -328,6 +266,7 @@ function normalizeItem(it) {
   return {
     category: (it.category || "").trim() || "Uncategorized",
     title: it.title || "Untitled",
+    creator: (it.creator || "").trim(),
     link: it.link || "",
     note: it.note || "",
     palette: palette,
@@ -337,8 +276,12 @@ function normalizeItem(it) {
   };
 }
 
+// Frames from the old row layout (one section per category).
+// Returns the items, the frames they came from and the sections holding them.
 function collectLegacy() {
   const out = [];
+  const nodes = [];
+  const sections = [];
   pageSections().forEach((s) => {
     if (baseName(s.name) === OLD_MAP_NAME) return;
     const name = s.name.replace(/\s*\(\d+\)\s*$/, "").trim() || "Uncategorized";
@@ -347,6 +290,8 @@ function collectLegacy() {
         (c) => c.type === "RECTANGLE" && Array.isArray(c.fills) && c.fills[0] && c.fills[0].type === "IMAGE"
       );
       if (!rect) return;
+      nodes.push(f);
+      if (sections.indexOf(s) === -1) sections.push(s);
       const linkNode = f.children.find((c) => c.type === "TEXT" && /^https?:\/\//.test(c.characters));
       const pal = readPalette(f);
       out.push({
@@ -365,23 +310,64 @@ function collectLegacy() {
     });
   });
   out.sort((a, b) => a.sy - b.sy || a.y - b.y || a.x - b.x);
-  return out;
+  return { items: out, nodes: nodes, sections: sections };
+}
+
+const MAP_BG = "#171719";
+const CARD_BG = "#222327";
+const LINK_BLUE = "#8794ff";
+const CAT_COLORS = [
+  "#e4572e", "#8794ff", "#2f9e8f", "#d4a017", "#b5499b", "#5c9e3a",
+  "#e07a5f", "#3fa7d6", "#c2410c", "#9b7ede", "#0e9f6e", "#d94f70"
+];
+
+function videoMoment(link) {
+  const s = link || "";
+  const id =
+    (s.match(/[?&]v=([^&#]+)/) || [])[1] ||
+    (s.match(/youtu\.be\/([^?&#/]+)/) || [])[1] ||
+    "";
+  const t = parseInt((s.match(/[?&]t=(\d+)/) || [])[1] || "0", 10) || 0;
+  return { id: id, seconds: t };
+}
+
+function watchUrl(link) {
+  const m = videoMoment(link);
+  if (!m.id) return link || "";
+  return "https://www.youtube.com/watch?v=" + m.id + "&t=" + m.seconds + "s";
+}
+
+function mmss(seconds) {
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
+function itemKey(it) {
+  const m = videoMoment(it.link);
+  return m.id ? m.id + "@" + m.seconds : it.hash;
 }
 
 function collectExisting() {
-  const screens = figma.currentPage.children.filter(
+  const page = figma.currentPage;
+  const mapFrames = page.children.filter(
+    (n) => n.type === "FRAME" && n.getPluginData("frameref-canvas") === "1"
+  );
+  const oldScreens = page.children.filter(
     (n) => n.type === "FRAME" && n.getPluginData("frameref-map") === "1"
   );
   const items = [];
-  screens
+  const read = (n) => {
+    try {
+      items.push(JSON.parse(n.getPluginData("frameref-item")));
+    } catch (e) {}
+  };
+  mapFrames.forEach((f) =>
+    f.findAll((n) => n.type === "FRAME" && !!n.getPluginData("frameref-item")).forEach(read)
+  );
+  oldScreens
     .filter((n) => n.getPluginData("frameref-item"))
     .sort((a, b) => a.y - b.y || a.x - b.x)
-    .forEach((n) => {
-      try {
-        items.push(JSON.parse(n.getPluginData("frameref-item")));
-      } catch (e) {}
-    });
-  return { screens: screens, items: items };
+    .forEach(read);
+  return { mapFrames: mapFrames, oldScreens: oldScreens, items: items };
 }
 
 function mergeItems(existing, legacy, incoming) {
@@ -396,7 +382,7 @@ function mergeItems(existing, legacy, incoming) {
       return;
     }
     if (!it.hash) return;
-    const key = it.link || it.hash;
+    const key = itemKey(it);
     if (seen.has(key)) {
       if (kind === "new") stats.skipped++;
       return;
@@ -413,250 +399,187 @@ function mergeItems(existing, legacy, incoming) {
   return { all: all, added: stats.added, skipped: stats.skipped, absorbed: stats.absorbed, artSkipped: stats.artSkipped };
 }
 
-function thumbLayout(n) {
-  const gap = 14;
-  const availH = MIN_SCREEN_H - TOP - 90;
-  const start = Math.max(1, Math.min(n, 4));
-  let best = null;
-  for (let c = start; c <= 60; c++) {
-    const w = Math.min(280, Math.floor((FRAMES_W - (c - 1) * gap) / c));
-    const h = Math.round((w * 9) / 16);
-    const rows = Math.ceil(n / c);
-    const cell = h + STRIP_H + 4 + gap;
-    best = { cols: c, w: w, h: h, gap: gap, cell: cell };
-    if (rows * cell - gap <= availH) break;
-  }
-  return best;
+function groupItems(all) {
+  const map = {};
+  all.forEach((it) => {
+    (map[it.category] = map[it.category] || []).push(it);
+  });
+  return Object.keys(map)
+    .sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b))
+    .map((name) => ({ name: name, items: map[name] }));
 }
 
-async function fillDetail(s, item, categoryName, backScreen, screenH) {
-  const PX = 1240;
-  const PW = 600;
-  addText(s, "FrameRef map", 28, WHITE, ROOT_X, 60);
+function addCircle(parent, cx, cy, r, title, sub, hex, filled) {
+  const e = figma.createEllipse();
+  e.name = title;
+  e.resize(r * 2, r * 2);
+  e.fills = [{ type: "SOLID", color: hexToRgb(filled ? hex : "#1f2026") }];
+  e.strokes = [{ type: "SOLID", color: hexToRgb(hex) }];
+  e.strokeWeight = 3;
+  parent.appendChild(e);
+  e.x = cx - r;
+  e.y = cy - r;
+  const w = r * 2 - 30;
+  const t = addText(parent, shorten(title, 40), 20, WHITE, cx - w / 2, cy - 26, w);
+  t.textAlignHorizontal = "CENTER";
+  const s = addText(parent, sub, 14, filled ? WHITE : GREY, cx - w / 2, cy - 26 + t.height + 6, w);
+  s.textAlignHorizontal = "CENTER";
+}
 
-  const aspect = item.aspect > 0 ? item.aspect : 9 / 16;
-  const maxH = screenH - 150 - 140;
-  let w = 1100;
-  let h = Math.round(w * aspect);
-  if (h > maxH) {
-    h = maxH;
-    w = Math.round(h / aspect);
-  }
+async function addCard(parent, it, rect) {
+  const f = figma.createFrame();
+  f.name = [it.title, it.creator, it.category, it.note].filter(Boolean).join(" · ");
+  f.resize(rect.w, rect.h);
+  f.cornerRadius = 8;
+  f.fills = [{ type: "SOLID", color: hexToRgb(CARD_BG) }];
+  f.clipsContent = true;
+  f.setPluginData("frameref-item", JSON.stringify(it));
+  parent.appendChild(f);
+  f.x = rect.x;
+  f.y = rect.y;
+
+  const w = rect.w;
+  const imgH = Math.round(w * (it.aspect > 0 ? it.aspect : 9 / 16));
   const img = figma.createRectangle();
-  img.name = item.title;
-  img.resize(w, h);
-  img.cornerRadius = 6;
-  img.fills = [{ type: "IMAGE", imageHash: item.hash, scaleMode: "FILL" }];
-  s.appendChild(img);
-  img.x = ROOT_X;
-  img.y = 150;
+  img.name = "image";
+  img.resize(w, imgH);
+  img.fills = [{ type: "IMAGE", imageHash: it.hash, scaleMode: "FILL" }];
+  f.appendChild(img);
+  img.x = 0;
+  img.y = 0;
 
-  let y = 150;
-  const title = addText(s, item.title, 24, WHITE, PX, y, PW);
-  y += title.height + 8;
-  addText(s, categoryName, 14, GREY, PX, y);
-  y += 40;
-
-  if (item.link) {
-    addText(s, "Link", 12, GREY, PX, y);
-    y += 20;
-    const lt = addText(s, item.link, 16, hexToRgb("#8794ff"), PX, y, PW);
-    try {
-      lt.setRangeHyperlink(0, item.link.length, { type: "URL", value: item.link });
-    } catch (e) {}
-    y += lt.height + 16;
-    await addButton(s, PX, y, 300, "Open video at this moment", urlReaction(item.link));
-    y += 52 + 36;
-  }
-
-  if (item.note) {
-    addText(s, "Note", 12, GREY, PX, y);
-    y += 20;
-    const nt = addText(s, item.note, 16, WHITE, PX, y, PW);
-    y += nt.height + 28;
-  }
-
-  if (item.palette.length) {
-    addText(s, "Colors", 12, GREY, PX, y);
-    y += 22;
-    const n = item.palette.length;
-    const cw = Math.min(108, Math.floor((PW - 14 * (n - 1)) / n));
-    item.palette.forEach((hex, i) => {
-      const x = PX + i * (cw + 14);
-      const chip = figma.createRectangle();
-      chip.name = hex;
-      chip.resize(cw, 64);
-      chip.cornerRadius = 6;
-      chip.fills = [{ type: "SOLID", color: hexToRgb(hex) }];
-      s.appendChild(chip);
-      chip.x = x;
-      chip.y = y;
-      addText(s, hex.toUpperCase(), 13, WHITE, x, y + 72);
-      addText(s, Math.round(item.shares[i] * 100) + "%", 12, GREY, x, y + 92);
+  const pad = 12;
+  const inner = w - pad * 2;
+  let y = imgH + 10;
+  if (it.palette.length) {
+    addStrip(f, pad, y, inner, it.palette, it.shares, 8);
+    const cw = inner / it.palette.length;
+    it.palette.forEach((hex, i) => {
+      addText(f, hex.toUpperCase(), 10, WHITE, pad + i * cw, y + 14);
+      addText(f, Math.round(it.shares[i] * 100) + "%", 10, GREY, pad + i * cw, y + 28);
     });
   }
-
-  await addButton(s, ROOT_X, screenH - 100, 300, "Back to " + shorten(categoryName, 22), navReaction(backScreen.id));
+  y += 50;
+  addText(f, shorten(it.title, 44), 14, WHITE, pad, y);
+  y += 22;
+  if (it.creator) addText(f, shorten(it.creator, 48), 12, GREY, pad, y);
+  y += 22;
+  const m = videoMoment(it.link);
+  if (m.id) {
+    const url = watchUrl(it.link);
+    const label = "Open at " + mmss(m.seconds) + " ↗";
+    const lt = addText(f, label, 13, hexToRgb(LINK_BLUE), pad, y);
+    try {
+      lt.setRangeHyperlink(0, label.length, { type: "URL", value: url });
+    } catch (e) {}
+  }
+  y += 22;
+  if (it.note) addText(f, shorten(it.note, 50), 12, WHITE, pad, y);
 }
 
-async function buildClickMap(incoming, force) {
+// Like addCurve, but bends along whichever axis the line mostly travels.
+function addLink(parent, x1, y1, x2, y2, hex, weight, opacity) {
+  if (Math.abs(x2 - x1) >= Math.abs(y2 - y1)) {
+    addCurve(parent, x1, y1, x2, y2, hex, weight, opacity);
+    return;
+  }
+  const v = figma.createVector();
+  const minX = Math.min(x1, x2);
+  const minY = Math.min(y1, y2);
+  const dy = (y2 - y1) / 2;
+  const d =
+    "M " + (x1 - minX) + " " + (y1 - minY) +
+    " C " + (x1 - minX) + " " + (y1 + dy - minY) +
+    " " + (x2 - minX) + " " + (y2 - dy - minY) +
+    " " + (x2 - minX) + " " + (y2 - minY);
+  v.vectorPaths = [{ windingRule: "NONE", data: d }];
+  v.fills = [];
+  v.strokes = [{ type: "SOLID", color: hexToRgb(hex), opacity: opacity }];
+  v.strokeWeight = weight;
+  v.name = "line";
+  parent.appendChild(v);
+  v.x = minX;
+  v.y = minY;
+}
+
+function mapOrigin(existing, legacySections) {
+  if (existing.mapFrames.length) return { x: existing.mapFrames[0].x, y: existing.mapFrames[0].y };
+  const home = existing.oldScreens.find((n) => n.name === "Map / Home");
+  if (home) return { x: home.x, y: home.y };
+  if (legacySections.length) {
+    return {
+      x: Math.min(...legacySections.map((s) => s.x)),
+      y: Math.min(...legacySections.map((s) => s.y))
+    };
+  }
+  return { x: Math.round(figma.viewport.center.x), y: Math.round(figma.viewport.center.y) };
+}
+
+async function buildCanvasMap(incoming, force) {
   await figma.loadFontAsync({ family: "Inter", style: "Regular" });
 
   const existing = collectExisting();
   const legacy = collectLegacy();
-  const m = mergeItems(existing.items, legacy, incoming);
+  const m = mergeItems(existing.items, legacy.items, incoming);
   const stats = { added: m.added, skipped: m.skipped, absorbed: m.absorbed, artSkipped: m.artSkipped };
 
-  if (!m.all.length) return Object.assign({ screens: 0, frames: 0, nodes: [], rebuilt: false }, stats);
-  if (!force && m.added === 0 && m.absorbed === 0) {
-    return Object.assign({ screens: 0, frames: m.all.length, nodes: [], rebuilt: false }, stats);
-  }
+  if (!m.all.length) return Object.assign({ frames: 0, categories: 0, node: null, rebuilt: false }, stats);
+  const needed =
+    force || m.added > 0 || m.absorbed > 0 || existing.oldScreens.length > 0 || existing.mapFrames.length === 0;
+  if (!needed) return Object.assign({ frames: m.all.length, categories: 0, node: null, rebuilt: false }, stats);
 
-  const map = {};
-  m.all.forEach((it) => {
-    (map[it.category] = map[it.category] || []).push(it);
-  });
-  const names = Object.keys(map).sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b));
-  const total = m.all.length;
-  const count = names.length + 1;
-  const screenH = Math.max(MIN_SCREEN_H, TOP + names.length * (NODE_H + NODE_GAP) + 80);
-  const rowH = screenH + SCREEN_GAP;
-  const catRows = Math.ceil(count / MAP_COLS);
-  const detRows = Math.ceil(total / MAP_COLS);
+  const groups = groupItems(m.all);
+  const L = layoutMap(groups);
+  const origin = mapOrigin(existing, legacy.sections);
 
-  let originX;
-  let originY;
-  const oldHome = existing.screens.find((n) => n.name === "Map / Home");
-  if (oldHome) {
-    originX = oldHome.x;
-    originY = oldHome.y;
-  } else {
-    let left = null;
-    let top = null;
-    pageSections().forEach((s) => {
-      if (baseName(s.name) === OLD_MAP_NAME) return;
-      if (left === null || s.x < left) left = s.x;
-      if (top === null || s.y < top) top = s.y;
-    });
-    originX = left !== null ? left : Math.round(figma.viewport.center.x);
-    originY = top !== null ? top - (catRows + detRows) * rowH - 600 : Math.round(figma.viewport.center.y);
-  }
-  const detailY = originY + catRows * rowH + 200;
-
-  const makeScreen = (name, x, y) => {
-    const s = figma.createFrame();
-    s.name = name;
-    s.resize(SCREEN_W, screenH);
-    s.fills = [{ type: "SOLID", color: hexToRgb("#171719") }];
-    s.clipsContent = true;
-    s.setPluginData("frameref-map", "1");
-    figma.currentPage.appendChild(s);
-    s.x = x;
-    s.y = y;
-    return s;
-  };
-
-  const screens = [];
-  for (let i = 0; i < count; i++) {
-    screens.push(
-      makeScreen(
-        i === 0 ? "Map / Home" : "Map / " + names[i - 1],
-        originX + (i % MAP_COLS) * (SCREEN_W + SCREEN_GAP),
-        originY + Math.floor(i / MAP_COLS) * rowH
-      )
-    );
-  }
-
-  const details = names.map(() => []);
-  let d = 0;
-  names.forEach((n, ci) => {
-    map[n].forEach((it) => {
-      const s = makeScreen(
-        "Frame / " + shorten(it.title, 40) + " (" + n + ")",
-        originX + (d % MAP_COLS) * (SCREEN_W + SCREEN_GAP),
-        detailY + Math.floor(d / MAP_COLS) * rowH
-      );
-      s.setPluginData("frameref-item", JSON.stringify(it));
-      details[ci].push(s);
-      d++;
-    });
-  });
-
-  const catMid = (i) => TOP + i * (NODE_H + NODE_GAP) + NODE_H / 2;
-  const listMid = (catMid(0) + catMid(names.length - 1)) / 2;
-
-  for (let k = 0; k < count; k++) {
-    const s = screens[k];
-    const sel = k - 1;
-    const items = sel >= 0 ? map[names[sel]] : [];
-    const layout = items.length ? thumbLayout(items.length) : null;
-
-    names.forEach((n, i) => {
-      const on = i === sel;
-      addCurve(s, ROOT_X + ROOT_W, listMid, CAT_X, catMid(i), on ? "#8794ff" : "#4a4d63", on ? 2 : 1, on ? 1 : 0.8);
-    });
-    if (layout) {
-      const lim = Math.min(items.length, 40);
-      for (let j = 0; j < lim; j++) {
-        const col = j % layout.cols;
-        const row = Math.floor(j / layout.cols);
-        const ty = TOP + row * layout.cell + layout.h / 2;
-        addCurve(s, CAT_X + CAT_W, catMid(sel), FRAMES_X + col * (layout.w + layout.gap), ty, "#8794ff", 1, 0.5);
-      }
-    }
-
-    addText(s, "FrameRef map", 28, WHITE, ROOT_X, 60);
-    await addMapNode(s, ROOT_X, listMid - NODE_H / 2, ROOT_W, "All frames", plural(total), sel < 0, k === 0 ? null : screens[0].id);
-    for (let i = 0; i < names.length; i++) {
-      await addMapNode(
-        s, CAT_X, catMid(i) - NODE_H / 2, CAT_W, names[i], plural(map[names[i]].length),
-        i === sel, i === sel ? screens[0].id : screens[i + 1].id
-      );
-    }
-
-    if (sel >= 0) {
-      addText(s, names[sel] + ", " + plural(items.length), 22, WHITE, FRAMES_X, 90);
-      for (let j = 0; j < items.length; j++) {
-        const it = items[j];
-        const col = j % layout.cols;
-        const row = Math.floor(j / layout.cols);
-        const tx = FRAMES_X + col * (layout.w + layout.gap);
-        const ty = TOP + row * layout.cell;
-        const r = figma.createRectangle();
-        r.name = it.title;
-        r.resize(layout.w, layout.h);
-        r.cornerRadius = 4;
-        r.fills = [{ type: "IMAGE", imageHash: it.hash, scaleMode: "FILL" }];
-        s.appendChild(r);
-        r.x = tx;
-        r.y = ty;
-        if (it.palette.length) addStrip(s, tx, ty + layout.h + 4, layout.w, it.palette, it.shares, STRIP_H);
-        try {
-          await r.setReactionsAsync([navReaction(details[sel][j].id)]);
-        } catch (e) {}
-      }
-    } else {
-      addText(s, "Pick a category to see its frames", 22, GREY, FRAMES_X, TOP + 10);
-    }
-    addText(s, "Click a category. Click it again, or All frames, to go back. Click a frame for details.", 13, GREY, ROOT_X, screenH - 50);
-  }
-
-  for (let ci = 0; ci < names.length; ci++) {
-    for (let j = 0; j < details[ci].length; j++) {
-      await fillDetail(details[ci][j], map[names[ci]][j], names[ci], screens[ci + 1], screenH);
-    }
-  }
-
+  const map = figma.createFrame();
   try {
-    await figma.currentPage.setFlowStartingPointsAsync([{ nodeId: screens[0].id, name: "FrameRef map" }]);
-  } catch (e) {}
+    map.name = "FrameRef map";
+    map.resize(L.width, L.height);
+    map.fills = [{ type: "SOLID", color: hexToRgb(MAP_BG) }];
+    map.clipsContent = false;
+    map.setPluginData("frameref-canvas", "1");
+    figma.currentPage.appendChild(map);
+    map.x = origin.x;
+    map.y = origin.y;
 
-  existing.screens.forEach((n) => n.remove());
+    addText(map, "FrameRef map", 48, WHITE, 80, 60);
+    addText(map, plural(m.all.length) + " in " + groups.length + (groups.length === 1 ? " category" : " categories") +
+      ". Ctrl+F finds a frame by title, channel, category or note.", 20, GREY, 80, 124);
+
+    L.cats.forEach((c, i) => {
+      const hex = CAT_COLORS[i % CAT_COLORS.length];
+      addLink(map, L.hub.x, L.hub.y, c.x, c.y, hex, 3, 0.9);
+      c.cards.forEach((k) => addLink(map, c.x, c.y, k.x + k.w / 2, k.y + k.h / 2, hex, 1.5, 0.55));
+    });
+
+    addCircle(map, L.hub.x, L.hub.y, L.hub.r, "All frames", plural(m.all.length), "#8794ff", true);
+    for (let i = 0; i < L.cats.length; i++) {
+      const c = L.cats[i];
+      addCircle(map, c.x, c.y, c.r, c.name, plural(groups[i].items.length), CAT_COLORS[i % CAT_COLORS.length], false);
+      for (let j = 0; j < c.cards.length; j++) {
+        await addCard(map, groups[i].items[j], c.cards[j]);
+      }
+    }
+  } catch (err) {
+    map.remove();
+    throw err;
+  }
+
+  existing.mapFrames.forEach((n) => n.remove());
+  existing.oldScreens.forEach((n) => n.remove());
+  // Only the old FrameRef frames go; a section is removed only once it is empty,
+  // so anything else the user put in it stays.
+  legacy.nodes.forEach((n) => n.remove());
+  legacy.sections.filter((s) => s.children.length === 0).forEach((s) => s.remove());
   pageSections()
     .filter((n) => baseName(n.name) === OLD_MAP_NAME)
     .forEach((n) => n.remove());
+  try {
+    await figma.currentPage.setFlowStartingPointsAsync([]);
+  } catch (e) {}
 
-  return Object.assign({ screens: count, frames: total, nodes: screens, rebuilt: true }, stats);
+  return Object.assign({ frames: m.all.length, categories: groups.length, node: map, rebuilt: true }, stats);
 }
 
 function summary(r) {
@@ -668,17 +591,20 @@ function summary(r) {
   return parts.length ? parts.join(", ") + ". " : "";
 }
 
+function doneMessage(r) {
+  return "Map updated. " + summary(r) + plural(r.frames) + " in " + r.categories +
+    (r.categories === 1 ? " category." : " categories.");
+}
+
 async function runMapCommand() {
   try {
-    const r = await buildClickMap([], true);
-    if (!r.screens) {
+    const r = await buildCanvasMap([], true);
+    if (!r.rebuilt) {
       figma.closePlugin("Nothing to build yet. Import frames first.");
       return;
     }
-    figma.viewport.scrollAndZoomIntoView(r.nodes);
-    figma.closePlugin(
-      "Map rebuilt. " + summary(r) + r.frames + " frames in " + (r.screens - 1) + " categories. Select Map / Home, then press Present."
-    );
+    figma.viewport.scrollAndZoomIntoView([r.node]);
+    figma.closePlugin(doneMessage(r));
   } catch (err) {
     figma.closePlugin("Map failed: " + err.message);
   }
@@ -693,6 +619,7 @@ async function handleMessage(msg) {
       pending.push({
         category: msg.category || "Uncategorized",
         title: msg.title || "Untitled",
+        creator: msg.creator || "",
         link: msg.link || "",
         note: msg.note || "",
         palette: msg.palette || [],
@@ -706,12 +633,12 @@ async function handleMessage(msg) {
     figma.ui.postMessage({ type: "ack" });
   } else if (msg.type === "finish") {
     try {
-      const r = await buildClickMap(pending, false);
+      const r = await buildCanvasMap(pending, false);
       if (r.rebuilt) {
-        figma.viewport.scrollAndZoomIntoView(r.nodes);
-        figma.closePlugin("Map updated. " + summary(r) + r.frames + " frames in " + (r.screens - 1) + " categories.");
+        figma.viewport.scrollAndZoomIntoView([r.node]);
+        figma.closePlugin(doneMessage(r));
       } else {
-        figma.closePlugin("Nothing new. " + summary(r) + "The map is unchanged (" + r.frames + " frames).");
+        figma.closePlugin("Nothing new. " + summary(r) + "The map is unchanged (" + plural(r.frames) + ").");
       }
     } catch (err) {
       figma.closePlugin("Map failed: " + err.message);

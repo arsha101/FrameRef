@@ -9,10 +9,9 @@
   "networkAccess": {
     "allowedDomains": ["none"]
   },
-    "menu": [
+  "menu": [
     { "name": "Import frames", "command": "import" },
-    { "name": "Make links clickable", "command": "links" },
-    { "name": "Fit sections to frames", "command": "fit" },
-    { "name": "Build map", "command": "map" }
+    { "name": "Rebuild map", "command": "map" },
+    { "name": "Make links clickable", "command": "links" }
   ]
 }
