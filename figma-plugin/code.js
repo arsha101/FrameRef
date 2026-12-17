@@ -257,11 +257,13 @@ function readNote(f) {
 }
 
 function normalizeItem(it) {
-  const palette = Array.isArray(it.palette) ? it.palette : [];
-  const shares =
-    Array.isArray(it.shares) && it.shares.length === palette.length
-      ? it.shares
-      : palette.map(() => 1 / Math.max(1, palette.length));
+  const rawPal = Array.isArray(it.palette) ? it.palette : [];
+  const rawShares = Array.isArray(it.shares) && it.shares.length === rawPal.length ? it.shares : null;
+  const keep = rawPal.map((hex) => typeof hex === "string" && /^#[0-9a-f]{6}$/i.test(hex));
+  const palette = rawPal.filter((_, i) => keep[i]);
+  const shares = rawShares
+    ? rawShares.filter((_, i) => keep[i]).map((v) => (v > 0 ? v : 0))
+    : palette.map(() => 1 / Math.max(1, palette.length));
   const sum = shares.reduce((s, v) => s + v, 0);
   return {
     category: (it.category || "").trim() || "Uncategorized",
@@ -285,18 +287,26 @@ function collectLegacy() {
   pageSections().forEach((s) => {
     if (baseName(s.name) === OLD_MAP_NAME) return;
     const name = s.name.replace(/\s*\(\d+\)\s*$/, "").trim() || "Uncategorized";
+    if (name.toLowerCase().indexOf("art direction") === 0) return;
     s.children.filter((c) => c.type === "FRAME").forEach((f) => {
       const rect = f.children.find(
         (c) => c.type === "RECTANGLE" && Array.isArray(c.fills) && c.fills[0] && c.fills[0].type === "IMAGE"
       );
       if (!rect) return;
+      const linkNode = f.children.find(
+        (c) => c.type === "TEXT" && /^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(c.characters || "")
+      );
+      // Only frames the old FrameRef plugin made: it tagged them, or they carry a YouTube link.
+      const tagged = !!(f.getPluginData("field") || f.getPluginData("creator"));
+      if (!tagged && !linkNode) return;
+      if (f.getPluginData("field") === "Art direction") return;
       nodes.push(f);
       if (sections.indexOf(s) === -1) sections.push(s);
-      const linkNode = f.children.find((c) => c.type === "TEXT" && /^https?:\/\//.test(c.characters));
       const pal = readPalette(f);
       out.push({
         category: name,
         title: f.name,
+        creator: f.getPluginData("creator"),
         link: linkNode ? linkNode.characters.trim() : "",
         note: readNote(f),
         palette: pal.palette,
@@ -371,9 +381,11 @@ function collectExisting() {
 }
 
 function mergeItems(existing, legacy, incoming) {
-  const seen = new Set();
+  const at = new Map();
   const all = [];
-  const stats = { added: 0, skipped: 0, absorbed: 0, artSkipped: 0 };
+  const stats = { added: 0, skipped: 0, updated: 0, absorbed: 0, artSkipped: 0 };
+  const sameText = (a, b) =>
+    a.category === b.category && a.note === b.note && a.title === b.title && a.creator === b.creator;
 
   const push = (raw, kind) => {
     const it = normalizeItem(raw);
@@ -383,11 +395,18 @@ function mergeItems(existing, legacy, incoming) {
     }
     if (!it.hash) return;
     const key = itemKey(it);
-    if (seen.has(key)) {
-      if (kind === "new") stats.skipped++;
+    if (at.has(key)) {
+      if (kind !== "new") return;
+      // A re-exported frame: the library's category, note, title and channel win.
+      const i = at.get(key);
+      if (sameText(all[i], it)) stats.skipped++;
+      else {
+        all[i] = it;
+        stats.updated++;
+      }
       return;
     }
-    seen.add(key);
+    at.set(key, all.length);
     all.push(it);
     if (kind === "new") stats.added++;
     if (kind === "legacy") stats.absorbed++;
@@ -396,7 +415,7 @@ function mergeItems(existing, legacy, incoming) {
   existing.forEach((it) => push(it, "existing"));
   legacy.forEach((it) => push(it, "legacy"));
   incoming.forEach((it) => push(it, "new"));
-  return { all: all, added: stats.added, skipped: stats.skipped, absorbed: stats.absorbed, artSkipped: stats.artSkipped };
+  return Object.assign({ all: all }, stats);
 }
 
 function groupItems(all) {
@@ -521,11 +540,12 @@ async function buildCanvasMap(incoming, force) {
   const existing = collectExisting();
   const legacy = collectLegacy();
   const m = mergeItems(existing.items, legacy.items, incoming);
-  const stats = { added: m.added, skipped: m.skipped, absorbed: m.absorbed, artSkipped: m.artSkipped };
+  const stats = { added: m.added, skipped: m.skipped, updated: m.updated, absorbed: m.absorbed, artSkipped: m.artSkipped };
 
   if (!m.all.length) return Object.assign({ frames: 0, categories: 0, node: null, rebuilt: false }, stats);
   const needed =
-    force || m.added > 0 || m.absorbed > 0 || existing.oldScreens.length > 0 || existing.mapFrames.length === 0;
+    force || m.added > 0 || m.updated > 0 || m.absorbed > 0 ||
+    existing.oldScreens.length > 0 || existing.mapFrames.length === 0;
   if (!needed) return Object.assign({ frames: m.all.length, categories: 0, node: null, rebuilt: false }, stats);
 
   const groups = groupItems(m.all);
@@ -561,11 +581,26 @@ async function buildCanvasMap(incoming, force) {
         await addCard(map, groups[i].items[j], c.cards[j]);
       }
     }
+    map.children.forEach((n) => n.setPluginData("frameref-gen", "1"));
   } catch (err) {
     map.remove();
     throw err;
   }
 
+  // Anything the user added inside the old map (notes, stickies, shapes) moves to the new one.
+  existing.mapFrames.forEach((old) => {
+    old.children
+      .filter((n) => !n.getPluginData("frameref-gen") && !n.getPluginData("frameref-item"))
+      .forEach((n) => {
+        const x = n.x;
+        const y = n.y;
+        map.appendChild(n);
+        n.x = x;
+        n.y = y;
+      });
+  });
+
+  const removedIds = new Set(existing.mapFrames.concat(existing.oldScreens).map((n) => n.id));
   existing.mapFrames.forEach((n) => n.remove());
   existing.oldScreens.forEach((n) => n.remove());
   // Only the old FrameRef frames go; a section is removed only once it is empty,
@@ -575,8 +610,11 @@ async function buildCanvasMap(incoming, force) {
   pageSections()
     .filter((n) => baseName(n.name) === OLD_MAP_NAME)
     .forEach((n) => n.remove());
+  // Drop only the old FrameRef prototype start; keep the user's other flows.
   try {
-    await figma.currentPage.setFlowStartingPointsAsync([]);
+    const flows = figma.currentPage.flowStartingPoints || [];
+    const kept = flows.filter((f) => !removedIds.has(f.nodeId));
+    if (kept.length !== flows.length) await figma.currentPage.setFlowStartingPointsAsync(kept);
   } catch (e) {}
 
   return Object.assign({ frames: m.all.length, categories: groups.length, node: map, rebuilt: true }, stats);
@@ -585,6 +623,7 @@ async function buildCanvasMap(incoming, force) {
 function summary(r) {
   const parts = [];
   if (r.added) parts.push(r.added + " new");
+  if (r.updated) parts.push(r.updated + " updated");
   if (r.skipped) parts.push(r.skipped + " already in the map");
   if (r.absorbed) parts.push(r.absorbed + " taken from old sections");
   if (r.artSkipped) parts.push(r.artSkipped + " art direction skipped");

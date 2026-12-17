@@ -162,6 +162,8 @@ test("old click-map screens and old sections move into the map", async () => {
   page.appendChild(section);
   const old = new Node("FRAME");
   old.name = "Legacy video";
+  old.setPluginData("field", "Editing");
+  old.setPluginData("creator", "Old channel");
   const img = new Node("RECTANGLE");
   img.fills = [{ type: "IMAGE", imageHash: "legacyhash" }];
   old.appendChild(img);
@@ -175,7 +177,87 @@ test("old click-map screens and old sections move into the map", async () => {
   assert.ok(screen.removed && home.removed && old.removed);
   assert.ok(!section.removed, "section with the user's own content stays");
   assert.strictEqual(maps(page)[0].x, 1234);
-  assert.strictEqual(e.flows[0].length, 0);
+  assert.strictEqual(e.flows.length, 0, "no flows on the page, so nothing to change");
+});
+
+function legacySection(e, name, frameSetup) {
+  const s = new e.Node("SECTION");
+  s.name = name;
+  e.page.appendChild(s);
+  const f = new e.Node("FRAME");
+  f.name = "Old " + name;
+  const img = new e.Node("RECTANGLE");
+  img.fills = [{ type: "IMAGE", imageHash: "img-" + name }];
+  f.appendChild(img);
+  frameSetup(f);
+  s.appendChild(f);
+  return { section: s, frame: f };
+}
+
+test("old art-direction frames are left alone", async () => {
+  const e = load();
+  const art = legacySection(e, "Art direction / Color (1)", (f) => f.setPluginData("field", "Art direction"));
+  await e.ctx.buildCanvasMap([item(1)], false);
+  assert.ok(!art.frame.removed && !art.section.removed);
+});
+
+test("design frames that were never FrameRef frames are left alone", async () => {
+  const e = load();
+  const mine = legacySection(e, "My moodboard", () => {});
+  const r = await e.ctx.buildCanvasMap([item(1)], false);
+  assert.ok(!mine.frame.removed);
+  assert.strictEqual(r.frames, 1);
+});
+
+test("old frame keeps its channel when moved into the map", async () => {
+  const e = load();
+  legacySection(e, "Bar chart (1)", (f) => f.setPluginData("creator", "Old channel"));
+  await e.ctx.buildCanvasMap([], true);
+  const names = cards(maps(e.page)[0]).map((c) => c.name);
+  assert.ok(names.some((n) => /Old channel/.test(n)), names.join(" | "));
+});
+
+test("your own notes inside the map survive a rebuild", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1)], false);
+  const sticky = new e.Node("TEXT");
+  sticky.characters = "look at this later";
+  maps(e.page)[0].appendChild(sticky);
+  await e.ctx.buildCanvasMap([item(2)], false);
+  assert.strictEqual(sticky.parent, maps(e.page)[0]);
+});
+
+test("re-exported frame with a new category or note updates the map", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1)], false);
+  const r = await e.ctx.buildCanvasMap([item(1, { category: "Pie chart", note: "nice wipe" })], false);
+  assert.strictEqual(r.rebuilt, true);
+  const c = cards(maps(e.page)[0]);
+  assert.strictEqual(c.length, 1);
+  assert.match(c[0].name, /Pie chart · nice wipe/);
+});
+
+test("other prototype flows on the page are kept", async () => {
+  const e = load();
+  const home = new e.Node("FRAME");
+  home.name = "Map / Home";
+  home.setPluginData("frameref-map", "1");
+  e.page.appendChild(home);
+  const other = new e.Node("FRAME");
+  e.page.appendChild(other);
+  e.page.flowStartingPoints = [{ nodeId: home.id, name: "FrameRef map" }, { nodeId: other.id, name: "My flow" }];
+  await e.ctx.buildCanvasMap([item(1)], false);
+  const last = e.flows[e.flows.length - 1];
+  assert.strictEqual(last.length, 1);
+  assert.strictEqual(last[0].nodeId, other.id);
+});
+
+test("a bad color value is dropped instead of breaking the import", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1, { palette: ["#abc", "#112233", "nope"], shares: [0.2, 0.5, 0.3] })], false);
+  const texts = cards(maps(e.page)[0])[0].children.filter((c) => c.type === "TEXT").map((t) => t.characters);
+  assert.ok(texts.includes("#112233"));
+  assert.ok(!texts.some((t) => /#ABC|NOPE/.test(t)));
 });
 
 test("a big library builds without overlap errors", async () => {
