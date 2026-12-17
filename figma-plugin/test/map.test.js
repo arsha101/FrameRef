@@ -260,6 +260,22 @@ test("a bad color value is dropped instead of breaking the import", async () => 
   assert.ok(!texts.some((t) => /#ABC|NOPE/.test(t)));
 });
 
+test("colors are equal boxes with hex and % under each", async () => {
+  const e = load();
+  await e.ctx.buildCanvasMap([item(1, { palette: ["#112233", "#445566", "#778899"], shares: [0.8, 0.15, 0.05] })], false);
+  const card = cards(maps(e.page)[0])[0];
+  const boxes = card.children.filter((c) => c.type === "RECTANGLE" && /^#[0-9a-f]{6}$/i.test(c.name));
+  assert.strictEqual(boxes.length, 3);
+  assert.ok(boxes.every((b) => Math.abs(b.width - boxes[0].width) < 0.01), "all boxes the same width");
+  const texts = card.children.filter((c) => c.type === "TEXT");
+  boxes.forEach((b, i) => {
+    const hex = texts.find((t) => t.characters === b.name.toUpperCase());
+    const pct = texts.find((t) => t.characters === ["80%", "15%", "5%"][i]);
+    assert.ok(hex && hex.x === b.x && hex.y > b.y, "hex under box " + i);
+    assert.ok(pct && pct.x === b.x && pct.y > hex.y, "% under hex " + i);
+  });
+});
+
 test("a big library builds without overlap errors", async () => {
   const e = load();
   const many = Array.from({ length: 300 }, (_, i) => item(i, { category: ["A", "B", "C"][i % 3] }));

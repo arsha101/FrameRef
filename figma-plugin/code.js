@@ -471,14 +471,24 @@ async function addCard(parent, it, rect) {
   const inner = w - pad * 2;
   let y = imgH + 10;
   if (it.palette.length) {
-    addStrip(f, pad, y, inner, it.palette, it.shares, 8);
-    const cw = inner / it.palette.length;
+    // Equal boxes, whatever the share; the share is written under each box.
+    const gap = 4;
+    const bw = (inner - gap * (it.palette.length - 1)) / it.palette.length;
     it.palette.forEach((hex, i) => {
-      addText(f, hex.toUpperCase(), 10, WHITE, pad + i * cw, y + 14);
-      addText(f, Math.round(it.shares[i] * 100) + "%", 10, GREY, pad + i * cw, y + 28);
+      const bx = pad + i * (bw + gap);
+      const box = figma.createRectangle();
+      box.name = hex;
+      box.resize(bw, 20);
+      box.cornerRadius = 2;
+      box.fills = [{ type: "SOLID", color: hexToRgb(hex) }];
+      f.appendChild(box);
+      box.x = bx;
+      box.y = y;
+      addText(f, hex.toUpperCase(), 10, WHITE, bx, y + 26);
+      addText(f, Math.round(it.shares[i] * 100) + "%", 10, GREY, bx, y + 40);
     });
   }
-  y += 50;
+  y += 60;
   addText(f, shorten(it.title, 44), 14, WHITE, pad, y);
   y += 22;
   if (it.creator) addText(f, shorten(it.creator, 48), 12, GREY, pad, y);
