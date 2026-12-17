@@ -449,6 +449,7 @@ function saveFrame() {
           field: "Editing",
           category: "",
           link: "https://youtu.be/" + videoId + "?t=" + seconds,
+          duration: Math.floor(video.duration) || 0,
           savedAt: savedAt,
           note: "",
           exported: false,
