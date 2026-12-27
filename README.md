@@ -114,3 +114,13 @@ The library is stored in your browser, and the analysis runs on your computer. Y
 - A "similar frames" button in the Figma plugin, using whichever method scores better.
 - Suggesting a category automatically.
 - Searching frames by text with CLIP.
+
+## Licence
+
+© 2026 arsha101. Shared under [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/). The full text is in [LICENSE](LICENSE).
+
+- **You can** use FrameRef for anything, including paid work.
+- **You can** share it, if you keep the copyright note, give credit and link to the licence.
+- **You can't** share a changed version of it.
+
+This covers FrameRef itself, not the frames you save with it or the separate libraries it uses.
