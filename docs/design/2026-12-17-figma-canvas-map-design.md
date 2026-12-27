@@ -32,7 +32,7 @@ Goal: replace it with **one map on the Figma canvas**, styled after the referenc
 
 ## Approaches considered
 
-1. **Canvas map (chosen by the user).** One map frame on the canvas, browsed by zooming; Ctrl+F for search. Stays compact; no click-through.
+1. **Canvas map.** One map frame on the canvas, browsed by zooming; Ctrl+F for search. Stays compact; no click-through.
 2. Present-mode click-through, made smaller. Keeps the app-like feel but still needs a screen per frame and cannot be searched while presenting. Rejected.
 3. Map in the browser. Better live search, but the user does not browse in the browser. Rejected.
 
@@ -61,7 +61,7 @@ Goal: replace it with **one map on the Figma canvas**, styled after the referenc
 - Stop writing `technique` on saved frames (`content.js`, library import); drop it from the export.
 - Library export: send the saved `creator` (channel) instead of an empty string.
 
-## Calls made by Claude (user can override)
+## Design decisions
 
 - Channel name is kept as plain text on each card (useful for Ctrl+F), with no creator view.
 - Link opens at the exact second (the library's "seconds early" setting is not applied to Figma links).

@@ -1,14 +1,12 @@
 # Frame Analysis Notebook Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A Python notebook that finds similar frames (simple features vs CLIP, measured) and analyzes editing patterns from a FrameRef library export.
 
 **Architecture:** Tested helper module `analysis/frameref_data.py` does all calculations; `frameref_analysis.ipynb` only calls helpers and draws charts. `fetch_durations.py` fills video lengths. The extension records `duration` for new frames.
 
 **Tech Stack:** Python 3.12 via uv; torch (CPU), transformers, pillow, numpy, pandas, scikit-learn, matplotlib, jupyter, yt-dlp, pytest.
 
-**Spec:** `docs/superpowers/specs/2026-12-17-frame-analysis-notebook-design.md`
+**Spec:** `docs/design/2026-12-17-frame-analysis-notebook-design.md`
 
 ## Global Constraints
 

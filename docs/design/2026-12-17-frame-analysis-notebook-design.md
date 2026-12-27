@@ -6,7 +6,7 @@ Date: 2026-12-17
 
 FrameRef is meant to be a data science project, but so far it is mostly product work. The saved library (image, category, channel, video, timestamp, color palette per frame) is a dataset. This step adds a data science analysis on top of it, in a form that shows the work: one Python notebook.
 
-Order agreed with the user: **notebook first**, then (separate, later spec) a "similar frames" button in Figma built on what the notebook proves.
+Order: **notebook first**, then (separate, later spec) a "similar frames" button in Figma built on what the notebook proves.
 
 ## Goals
 
@@ -22,7 +22,7 @@ Order agreed with the user: **notebook first**, then (separate, later spec) a "s
    - Each chart states the sample size; with small data the notebook says what can and cannot be concluded.
 3. **Video length.** Needed for "position in video".
    - New frames: the extension saves `duration` (seconds) with each frame; the library export includes it.
-   - Existing frames: a small script looks up each video's length once with `yt-dlp` (public metadata only) into `analysis/data/durations.csv`. Claude runs it only with the user's go-ahead.
+   - Existing frames: a small script looks up each video's length once with `yt-dlp` (public metadata only) into `analysis/data/durations.csv`..
 
 ## Non-goals
 
@@ -38,7 +38,7 @@ Order agreed with the user: **notebook first**, then (separate, later spec) a "s
 
 ## Approaches considered
 
-1. **CLIP compared with a simple baseline — chosen by the user.** Classic data science framing (baseline vs strong model, measured). ~2 GB of libraries on first install; a few seconds per frame on CPU.
+1. **CLIP compared with a simple baseline (chosen).** Classic data science framing (baseline vs strong model, measured). ~2 GB of libraries on first install; a few seconds per frame on CPU.
 2. CLIP only. Same matching quality, but no comparison, so less of an analysis.
 3. Simple features only. Light, but matches group by colour more than content.
 
@@ -56,7 +56,7 @@ Order agreed with the user: **notebook first**, then (separate, later spec) a "s
 - **Baseline vector:** palette as a share-weighted Lab colour histogram plus the scalar features; standardised; cosine similarity.
 - **Extension:** `content.js` adds `duration: Math.floor(video.duration)` to each saved frame; `library.js` export/import carry `duration`.
 
-## Calls made by Claude (user can override)
+## Design decisions
 
 - Python 3.12 via uv rather than the machine's 3.14 (library compatibility).
 - CLIP ViT-B/32 (small, fast on CPU) rather than a larger model.

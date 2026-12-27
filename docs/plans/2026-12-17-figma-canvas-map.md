@@ -1,14 +1,12 @@
 # Figma Canvas Map Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Replace the Figma Present-mode click-through (a screen per category and per frame) with one radial map on the canvas, and remove the unused browser map.
 
 **Architecture:** `figma-plugin/code.js` gets a pure layout function (positions only, no Figma API) plus a drawing function that turns the layout into one `FrameRef map` frame. Items persist as plugin data on each card, so every import merges and redraws. Browser-side changes are deletions.
 
 **Tech Stack:** Plain JavaScript; Figma Plugin API; Chrome MV3 extension; Node 24 for layout tests (no dependencies).
 
-**Spec:** `docs/superpowers/specs/2026-12-17-figma-canvas-map-design.md`
+**Spec:** `docs/design/2026-12-17-figma-canvas-map-design.md`
 
 ## Global Constraints
 
