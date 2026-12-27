@@ -208,7 +208,7 @@ def method_verdict(baseline: float, clip: float, chance: float, margin: float = 
     if abs(gap) < margin:
         verdict = f"no clear difference between the methods (CLIP {clip:.2f}, baseline {baseline:.2f})."
     else:
-        better, worse = ("CLIP", "Baseline") if gap > 0 else ("Baseline", "CLIP")
+        better = "CLIP" if gap > 0 else "Baseline"
         verdict = (f"{better} finds same-category matches more often "
                    f"(CLIP {clip:.2f}, baseline {baseline:.2f}).")
     weak = [name for name, v in (("CLIP", clip), ("Baseline", baseline)) if v <= chance + 1e-9]

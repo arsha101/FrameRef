@@ -441,7 +441,7 @@ document.getElementById("import-file").addEventListener("change", (e) => {
         items.forEach((it) => {
           if (!it.image || have.has(it.savedAt)) return;
           const m = (it.link || "").match(/watch\?v=([^&]+)&t=(\d+)s/);
-          const link = m ? "https://youtu.be/" + m[1] + "?t=" + m[2] : it.link;
+          const link = m ? "https://youtu.be/" + m[1] + "?t=" + m[2] : it.link || "";
           data.frames.push({
             image: it.image,
             title: it.title || "",

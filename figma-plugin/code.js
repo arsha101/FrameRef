@@ -215,21 +215,6 @@ function addText(parent, str, size, color, x, y, w) {
   return t;
 }
 
-function addStrip(parent, x, y, w, palette, shares, h) {
-  let sx = 0;
-  palette.forEach((hex, i) => {
-    const wi = i === palette.length - 1 ? w - sx : Math.round(shares[i] * w);
-    const r = figma.createRectangle();
-    r.name = hex;
-    r.resize(Math.max(1, wi), h);
-    r.fills = [{ type: "SOLID", color: hexToRgb(hex) }];
-    parent.appendChild(r);
-    r.x = x + sx;
-    r.y = y;
-    sx += wi;
-  });
-}
-
 function readPalette(f) {
   const chips = f.children
     .filter((c) => c.type === "RECTANGLE" && /^#[0-9a-fA-F]{6}$/.test(c.name))

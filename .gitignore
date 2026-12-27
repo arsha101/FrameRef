@@ -7,3 +7,4 @@ analysis/cache/
 analysis/.venv/
 __pycache__/
 .ipynb_checkpoints/
+.superpowers/

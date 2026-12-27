@@ -46,7 +46,6 @@
         "Other"
       ]
     };
-    let categoryCounts = {};
 
     function fieldName(f) {
       return f.field === "Art direction" ? "Art direction" : "Editing";
@@ -74,11 +73,6 @@
     }
 
     function sortByCategory(list) {
-      categoryCounts = {};
-      list.forEach((f) => {
-        const c = catName(f);
-        categoryCounts[c] = (categoryCounts[c] || 0) + 1;
-      });
       return list
         .map((f, i) => ({ f: f, i: i }))
         .sort((a, b) =>
@@ -136,48 +130,48 @@
       ctx.drawImage(source, 0, 0, w, h);
       const d = ctx.getImageData(0, 0, w, h).data;
 
-        let rowStart = 0;
-  let rowEnd = h;
-  let colStart = 0;
-  let colEnd = w;
-  if (SKIP_BARS) {
-    const rowIsBar = (y) => {
-      let sum = 0;
-      let max = 0;
-      for (let x = 0; x < w; x++) {
-        const i = (y * w + x) * 4;
-        const v = Math.max(d[i], d[i + 1], d[i + 2]);
-        sum += v;
-        if (v > max) max = v;
+      let rowStart = 0;
+      let rowEnd = h;
+      let colStart = 0;
+      let colEnd = w;
+      if (SKIP_BARS) {
+        const rowIsBar = (y) => {
+          let sum = 0;
+          let max = 0;
+          for (let x = 0; x < w; x++) {
+            const i = (y * w + x) * 4;
+            const v = Math.max(d[i], d[i + 1], d[i + 2]);
+            sum += v;
+            if (v > max) max = v;
+          }
+          return sum / w < 20 && max < 45;
+        };
+        const colIsBar = (x) => {
+          let sum = 0;
+          let max = 0;
+          for (let y = 0; y < h; y++) {
+            const i = (y * w + x) * 4;
+            const v = Math.max(d[i], d[i + 1], d[i + 2]);
+            sum += v;
+            if (v > max) max = v;
+          }
+          return sum / h < 20 && max < 45;
+        };
+        const rowLimit = Math.floor(h * 0.2);
+        const colLimit = Math.floor(w * 0.3);
+        while (rowStart < rowLimit && rowIsBar(rowStart)) rowStart++;
+        while (h - rowEnd < rowLimit && rowIsBar(rowEnd - 1)) rowEnd--;
+        while (colStart < colLimit && colIsBar(colStart)) colStart++;
+        while (w - colEnd < colLimit && colIsBar(colEnd - 1)) colEnd--;
       }
-      return sum / w < 20 && max < 45;
-    };
-    const colIsBar = (x) => {
-      let sum = 0;
-      let max = 0;
-      for (let y = 0; y < h; y++) {
-        const i = (y * w + x) * 4;
-        const v = Math.max(d[i], d[i + 1], d[i + 2]);
-        sum += v;
-        if (v > max) max = v;
-      }
-      return sum / h < 20 && max < 45;
-    };
-    const rowLimit = Math.floor(h * 0.2);
-    const colLimit = Math.floor(w * 0.3);
-    while (rowStart < rowLimit && rowIsBar(rowStart)) rowStart++;
-    while (h - rowEnd < rowLimit && rowIsBar(rowEnd - 1)) rowEnd--;
-    while (colStart < colLimit && colIsBar(colStart)) colStart++;
-    while (w - colEnd < colLimit && colIsBar(colEnd - 1)) colEnd--;
-  }
 
-        const lab = [];
-  for (let y = rowStart; y < rowEnd; y++) {
-    for (let x = colStart; x < colEnd; x++) {
-      const i = (y * w + x) * 4;
-      lab.push(rgbToLab(d[i], d[i + 1], d[i + 2]));
-    }
-  }
+      const lab = [];
+      for (let y = rowStart; y < rowEnd; y++) {
+        for (let x = colStart; x < colEnd; x++) {
+          const i = (y * w + x) * 4;
+          lab.push(rgbToLab(d[i], d[i + 1], d[i + 2]));
+        }
+      }
       if (lab.length === 0) return { palette: ["#000000"], shares: [1] };
 
       const dist = (a, b) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
@@ -294,7 +288,7 @@
       const reader = new FileReader();
       reader.onload = () => {
         try {
-                    frames = sortByCategory(JSON.parse(reader.result));
+          frames = sortByCategory(JSON.parse(reader.result));
           status.textContent = frames.length + " frames found.";
           go.disabled = frames.length === 0;
         } catch (err) {
@@ -369,12 +363,11 @@
             title: f.title,
             link: f.link,
             note: f.note || "",
-                        palette: pal.palette,
+            palette: pal.palette,
             shares: pal.shares,
             category: catName(f),
             field: fieldName(f),
             creator: (f.creator || "").trim(),
-            categoryCount: categoryCounts[catName(f)],
             bytes: toBytes(f.image)
           }
         }, "*");
